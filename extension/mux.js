@@ -1,0 +1,219 @@
+// Pinpick: merge a video-only and an audio-only fragmented MP4 (CMAF) into one MP4 with sound.
+// No re-encoding: the headers are combined and the media fragments are interleaved by time.
+// Works in browsers, extension pages and Node (Uint8Array in, Uint8Array out).
+(function (global) {
+  'use strict';
+
+  const CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'mvex', 'moof', 'traf', 'edts', 'dinf', 'udta']);
+
+  function u32(b, o) {
+    return ((b[o] << 24) >>> 0) + (b[o + 1] << 16) + (b[o + 2] << 8) + b[o + 3];
+  }
+  function setU32(b, o, v) {
+    b[o] = (v >>> 24) & 255;
+    b[o + 1] = (v >>> 16) & 255;
+    b[o + 2] = (v >>> 8) & 255;
+    b[o + 3] = v & 255;
+  }
+  function type(b, o) {
+    return String.fromCharCode(b[o + 4], b[o + 5], b[o + 6], b[o + 7]);
+  }
+
+  // Parse boxes in b[start, end) -> [{ type, start, size, header }]
+  function boxes(b, start = 0, end = b.length) {
+    const out = [];
+    let o = start;
+    while (o + 8 <= end) {
+      let size = u32(b, o);
+      let header = 8;
+      if (size === 1) {
+        size = u32(b, o + 8) * 2 ** 32 + u32(b, o + 12);
+        header = 16;
+      } else if (size === 0) size = end - o;
+      if (size < header || o + size > end) break;
+      out.push({ type: type(b, o), start: o, size, header });
+      o += size;
+    }
+    return out;
+  }
+
+  function child(b, box, t) {
+    return boxes(b, box.start + box.header, box.start + box.size).find((x) => x.type === t);
+  }
+  function children(b, box) {
+    return boxes(b, box.start + box.header, box.start + box.size);
+  }
+  function slice(b, box) {
+    return b.slice(box.start, box.start + box.size);
+  }
+
+  // Build a box from a type and a list of byte arrays.
+  function makeBox(t, parts) {
+    const len = 8 + parts.reduce((n, p) => n + p.length, 0);
+    const out = new Uint8Array(len);
+    setU32(out, 0, len);
+    for (let i = 0; i < 4; i++) out[4 + i] = t.charCodeAt(i);
+    let o = 8;
+    for (const p of parts) {
+      out.set(p, o);
+      o += p.length;
+    }
+    return out;
+  }
+
+  function concat(parts) {
+    const len = parts.reduce((n, p) => n + p.length, 0);
+    const out = new Uint8Array(len);
+    let o = 0;
+    for (const p of parts) {
+      out.set(p, o);
+      o += p.length;
+    }
+    return out;
+  }
+
+  // Offsets of version/flags-relative fields we need.
+  function fullBoxVersion(b, box) {
+    return b[box.start + box.header];
+  }
+  function tkhdTrackIdOffset(b, box) {
+    return box.start + box.header + 4 + (fullBoxVersion(b, box) === 1 ? 16 : 8);
+  }
+  function mdhdTimescale(b, box) {
+    return u32(b, box.start + box.header + 4 + (fullBoxVersion(b, box) === 1 ? 16 : 8));
+  }
+  function mvhdNextTrackIdOffset(b, box) {
+    // version(1) flags(3) times(8|16) timescale(4) duration(4|8) rate(4) volume(2) reserved(10) matrix(36) predefined(24)
+    const v1 = fullBoxVersion(b, box) === 1;
+    return box.start + box.header + 4 + (v1 ? 16 : 8) + 4 + (v1 ? 8 : 4) + 4 + 2 + 10 + 36 + 24;
+  }
+
+  function parseTrack(b) {
+    const top = boxes(b);
+    const ftyp = top.find((x) => x.type === 'ftyp');
+    const moov = top.find((x) => x.type === 'moov');
+    if (!moov) throw new Error('No moov box');
+    const trak = child(b, moov, 'trak');
+    const mvex = child(b, moov, 'mvex');
+    const tkhd = child(b, trak, 'tkhd');
+    const mdhd = child(b, child(b, trak, 'mdia'), 'mdhd');
+    const trackId = u32(b, tkhdTrackIdOffset(b, tkhd));
+    const timescale = mdhdTimescale(b, mdhd);
+
+    // moof+mdat pairs
+    const frags = [];
+    for (let i = 0; i < top.length; i++) {
+      if (top[i].type !== 'moof') continue;
+      const moof = top[i];
+      const mdat = top[i + 1] && top[i + 1].type === 'mdat' ? top[i + 1] : null;
+      if (!mdat) continue;
+      const traf = child(b, moof, 'traf');
+      const tfdt = traf && child(b, traf, 'tfdt');
+      let t = 0;
+      if (tfdt) {
+        const o = tfdt.start + tfdt.header + 4;
+        t = fullBoxVersion(b, tfdt) === 1 ? u32(b, o) * 2 ** 32 + u32(b, o + 4) : u32(b, o);
+      }
+      frags.push({ moof, mdat, time: t / timescale });
+    }
+    return { b, ftyp, moov, trak, mvex, trackId, frags };
+  }
+
+  // Rewrite every track_ID reference inside a copied trak / trex / moof.
+  function retrackTrak(bytes, newId) {
+    const trak = boxes(bytes)[0];
+    const tkhd = child(bytes, trak, 'tkhd');
+    setU32(bytes, tkhdTrackIdOffset(bytes, tkhd), newId);
+  }
+  function retrackTrex(bytes, newId) {
+    const trex = boxes(bytes)[0];
+    setU32(bytes, trex.start + trex.header + 4, newId);
+  }
+  function retrackMoof(bytes, newId, seq) {
+    const moof = boxes(bytes)[0];
+    for (const c of children(bytes, moof)) {
+      if (c.type === 'mfhd') setU32(bytes, c.start + c.header + 4, seq);
+      if (c.type === 'traf') {
+        const tfhd = child(bytes, c, 'tfhd');
+        if (tfhd && newId != null) setU32(bytes, tfhd.start + tfhd.header + 4, newId);
+      }
+    }
+  }
+
+  function mux(videoBytes, audioBytes) {
+    const V = parseTrack(videoBytes);
+    const A = parseTrack(audioBytes);
+    const vb = V.b;
+    const ab = A.b;
+    const audioId = A.trackId === V.trackId ? V.trackId + 1 : A.trackId;
+
+    // ---- moov: video's moov with the audio trak and trex added ----
+    const moovParts = [];
+    for (const c of children(vb, V.moov)) {
+      if (c.type === 'mvhd') {
+        const mvhd = slice(vb, c);
+        const off = mvhdNextTrackIdOffset(mvhd, boxes(mvhd)[0]);
+        setU32(mvhd, off, Math.max(V.trackId, audioId) + 1);
+        moovParts.push(mvhd);
+      } else if (c.type === 'trak') {
+        moovParts.push(slice(vb, c));
+        const atrak = slice(ab, A.trak);
+        retrackTrak(atrak, audioId);
+        moovParts.push(atrak);
+      } else if (c.type === 'mvex') {
+        const mvexParts = [];
+        let mehdV = null;
+        for (const m of children(vb, c)) {
+          if (m.type === 'mehd') mehdV = m;
+          else mvexParts.push(slice(vb, m));
+        }
+        // Keep the longer of the two overall durations.
+        if (mehdV) {
+          const mehd = slice(vb, mehdV);
+          const aMehd = A.mvex && child(ab, A.mvex, 'mehd');
+          const vMvhd = child(vb, V.moov, 'mvhd');
+          const aMvhd = child(ab, A.moov, 'mvhd');
+          const tsOf = (b, mv) => u32(b, mv.start + mv.header + 4 + (fullBoxVersion(b, mv) === 1 ? 16 : 8));
+          const durOf = (b, box) =>
+            fullBoxVersion(b, box) === 1
+              ? u32(b, box.start + box.header + 4) * 2 ** 32 + u32(b, box.start + box.header + 8)
+              : u32(b, box.start + box.header + 4);
+          if (aMehd && fullBoxVersion(mehd, boxes(mehd)[0]) === 0) {
+            const vDur = durOf(vb, mehdV) / tsOf(vb, vMvhd);
+            const aDur = durOf(ab, aMehd) / tsOf(ab, aMvhd);
+            if (aDur > vDur) setU32(mehd, 12, Math.round(aDur * tsOf(vb, vMvhd)));
+          }
+          mvexParts.unshift(mehd);
+        }
+        const atrex = A.mvex && boxes(ab, A.mvex.start + A.mvex.header, A.mvex.start + A.mvex.size).find((x) => x.type === 'trex');
+        if (atrex) {
+          const t = slice(ab, atrex);
+          retrackTrex(t, audioId);
+          mvexParts.push(t);
+        }
+        moovParts.push(makeBox('mvex', mvexParts));
+      } else {
+        moovParts.push(slice(vb, c)); // udta etc.
+      }
+    }
+    const moov = makeBox('moov', moovParts);
+
+    // ---- fragments, interleaved by time (sidx/free boxes dropped: their offsets no longer apply) ----
+    const frags = [
+      ...V.frags.map((f) => ({ ...f, b: vb, id: null })),
+      ...A.frags.map((f) => ({ ...f, b: ab, id: audioId === A.trackId ? null : audioId })),
+    ].sort((x, y) => x.time - y.time);
+
+    const out = [V.ftyp ? slice(vb, V.ftyp) : new Uint8Array(0), moov];
+    frags.forEach((f, i) => {
+      const moof = slice(f.b, f.moof);
+      retrackMoof(moof, f.id, i + 1);
+      out.push(moof, f.b.subarray(f.mdat.start, f.mdat.start + f.mdat.size));
+    });
+    return concat(out);
+  }
+
+  const api = { mux, boxes };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else global.PinpickMux = api;
+})(typeof self !== 'undefined' ? self : this);

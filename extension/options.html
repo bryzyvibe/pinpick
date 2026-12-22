@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pinpick settings</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f5f5f7; --card:#fff; --ink:#1d1d1f; --dim:#6e6e73; --line:rgba(0,0,0,.09); --blue:#0A84FF; --field:#f2f2f5; --sel:rgba(10,132,255,.08); }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0b0b0c; --card:#161618; --ink:#f5f5f7; --dim:#98989d; --line:rgba(255,255,255,.1); --field:#232326; --sel:rgba(10,132,255,.16); } }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+  main { max-width: 620px; margin: 0 auto; padding: 56px 24px 72px; }
+  header { display:flex; align-items:center; gap:14px; }
+  header img { width:44px; height:44px; border-radius:11px; }
+  h1 { font-size: 26px; letter-spacing:-.02em; margin:0; line-height:1.15; }
+  .lede { color:var(--dim); margin: 10px 0 28px; font-size:16px; text-wrap: pretty; }
+  .welcome { background: var(--sel); border-radius: 14px; padding: 14px 16px; margin: 0 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding: 18px 20px; margin-bottom: 14px; }
+  h2 { font-size: 13px; font-weight:600; text-transform: uppercase; letter-spacing:.06em; color:var(--dim); margin: 0 0 10px; }
+  .path { font: 13.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace; word-break: break-all; }
+  .path .dim { color: var(--dim); }
+  .folder { font-size: 19px; font-weight: 600; letter-spacing: -.01em; word-break: break-word; }
+  .folder .dim { color: var(--dim); font-weight: 500; }
+  #inside { margin-top: 6px; }
+  #inside .path, .flat .path { font-size: 13px; background: var(--field); padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
+  .flat { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 14px; background: rgba(255,159,10,.12); color: var(--ink); }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap: wrap; }
+  input[type=text] { flex:1; min-width: 200px; font: inherit; color: inherit; background: var(--field); border: 1px solid transparent; border-radius: 10px; padding: 9px 12px; outline: none; }
+  input[type=text]:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(10,132,255,.2); }
+  button { font: inherit; font-weight: 600; border:0; border-radius: 999px; padding: 8px 16px; cursor: pointer; background: var(--field); color: inherit; }
+  button.primary { background: var(--blue); color:#fff; }
+  button:active { transform: scale(.97); }
+  .choices { display:grid; gap:8px; }
+  label.choice { display:flex; gap:12px; align-items:flex-start; padding: 11px 13px; border-radius: 12px; border:1px solid var(--line); cursor:pointer; }
+  label.choice:has(input:checked) { border-color: var(--blue); background: var(--sel); }
+  label.choice input { margin: 3px 0 0; accent-color: var(--blue); }
+  .choice b { font-weight: 600; display:block; }
+  .choice span { color: var(--dim); font-size: 13.5px; }
+  .note { color: var(--dim); font-size: 14px; margin: 10px 0 0; }
+  .saved { color: #30D158; font-size: 13.5px; font-weight: 600; opacity: 0; transition: opacity .2s; }
+  .saved.show { opacity: 1; }
+  details { margin-top: 6px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { color: var(--dim); font-size: 14px; margin: 8px 0 0; }
+  .card.lit { animation: lit 1.6s ease-out; }
+  @keyframes lit { 0%, 40% { box-shadow: 0 0 0 3px var(--blue); } 100% { box-shadow: 0 0 0 3px transparent; } }
+  .ask { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 14px; background: rgba(255,159,10,.12); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  .ask span { flex: 1; min-width: 220px; }
+  code { font: 13px ui-monospace, "SF Mono", Menlo, monospace; background: var(--field); padding: 1px 5px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icons/icon128.png" alt="">
+    <h1>Pinpick settings</h1>
+  </header>
+  <p class="lede">Choose where your picks go and how they're sorted.</p>
+
+  <div class="welcome" id="welcome" hidden>
+    <b>Pinpick is installed.</b> Open any Pinterest board or search and press <b>Select</b> at the bottom of the page. Check where your files will go below; you can come back here anytime by right-clicking Pinpick's toolbar icon and choosing <b>Settings…</b>
+  </div>
+
+  <div class="card" id="folderCard">
+    <h2>Your Pinpick folder</h2>
+    <div class="folder" id="preview"></div>
+    <p class="note" id="inside"></p>
+    <div class="ask" id="needsOk" hidden>
+      <span><b>Pinpick needs your OK to use this folder again.</b> Browsers ask once after a restart. Until then, picks go to Downloads.</span>
+      <button class="primary" id="allow">Allow</button>
+    </div>
+    <div class="flat" id="flat" hidden>
+      <b>This browser skips folders.</b> It saves every download straight into its download folder and ignores the folders Pinpick asks for (Cra did this before 1.0.3). For now Pinpick puts the folder name at the start of each file name, like <span class="path" id="flatExample"></span>. <b>Choose a folder</b> below and your picks keep real folders.
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button class="primary" id="open">Open folder</button>
+      <button id="choose">Choose a folder…</button>
+      <button id="useChosen" hidden></button>
+      <button id="useDownloads" hidden>Use Downloads instead</button>
+      <span class="saved" id="saved">Saved ✓</span>
+    </div>
+    <p class="note" id="chosenNote" hidden>Pinpick saves straight into this folder, in any browser. Show in Finder isn't available for it: browsers don't tell extensions where a folder you picked is. If you want that button, use Downloads instead.</p>
+    <p class="note" id="downloadsNote">Saved through your browser's downloads, so Show in Finder works. Or choose any folder, like one in Pictures, iCloud Drive or Dropbox.</p>
+  </div>
+
+  <div class="card" id="nameCard">
+    <h2>Folder name</h2>
+    <div class="row">
+      <input type="text" id="root" spellcheck="false" autocomplete="off" placeholder="Pinterest Pins">
+      <button id="reset">Reset</button>
+    </div>
+    <p class="note">Use <code>/</code> for a folder inside a folder, like <code>Design/Pinterest</code>.</p>
+  </div>
+
+  <div class="card">
+    <h2>Sort picks into</h2>
+    <div class="choices">
+      <label class="choice"><input type="radio" name="layout" value="search-date"><div><b>A folder per search and day</b><span>ui animation <span class="today"></span></span></div></label>
+      <label class="choice"><input type="radio" name="layout" value="search"><div><b>A folder per search</b><span>ui animation (new picks join the same folder)</span></div></label>
+      <label class="choice"><input type="radio" name="layout" value="date"><div><b>A folder per day</b><span class="today"></span></div></label>
+      <label class="choice"><input type="radio" name="layout" value="collection"><div style="flex:1"><b>One collection you name</b><span>Every pick goes into one folder, whatever you search, like an offline board. You can switch all of this from the folder button in Pinpick's bar, too.</span>
+        <div class="row" style="margin-top:8px"><input type="text" id="collection" spellcheck="false" autocomplete="off" placeholder="Brand moodboard"></div></div></label>
+      <label class="choice"><input type="radio" name="layout" value="none"><div><b>No subfolders</b><span>Everything in one folder</span></div></label>
+    </div>
+    <p class="note">Files are numbered in the order you picked them and named after the pin, like <code>01 Neon logo study.jpg</code>. A pin with no name at all gets your search instead: <code>02 ui animation.jpg</code>.</p>
+  </div>
+
+  <div class="card">
+    <h2>Pinterest boards</h2>
+    <p class="note" style="margin-top:0">While you select, the board button next to Download can also save your picks to one of your Pinterest boards, the way Pinterest's own Save button does. It's off until you choose a board, and Pinpick remembers your choice for each search.</p>
+    <div class="choices" style="margin-top:12px">
+      <label class="choice"><input type="checkbox" id="boardSecret"><div><b>Make new boards secret</b><span>Boards Pinpick makes for you stay private until you change them on Pinterest.</span></div></label>
+      <label class="choice"><input type="checkbox" id="boardAuto"><div><b>Start with the board named after your search</b><span>Searching “ui animation” picks your “ui animation” board, or offers to make it. You'll see it on the button before anything is saved.</span></div></label>
+    </div>
+    <p class="note">Pinpick saves through your logged-in Pinterest tab. It never sees your password.</p>
+  </div>
+
+  <div class="card">
+    <h2>Saving somewhere other than Downloads</h2>
+    <p class="note" style="margin-top:0">Two ways: <b>Choose a folder</b> above (only Pinpick's picks go there), or change your browser's download location (every download moves, and Pinpick follows it).</p>
+    <details>
+      <summary>How to change the browser's download location</summary>
+      <p><b>Dia and Chrome:</b> Settings → Downloads → Location → Change. <b>Cra:</b> Settings → Download location. <b>Arc:</b> Settings → Downloads. <b>Brave and Edge:</b> Settings → Downloads.</p>
+      <p>This moves new downloads from every site, not just Pinterest.</p>
+    </details>
+    <details>
+      <summary>What if I move or rename the folder?</summary>
+      <p>Nothing breaks. Pinpick creates the folder again on your next download. Files you already saved stay where you put them. If you rename it, type the new name above so new picks go there too.</p>
+    </details>
+  </div>
+</main>
+<script src="folder.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

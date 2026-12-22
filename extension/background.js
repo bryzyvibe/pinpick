@@ -1,0 +1,784 @@
+// Pinpick service worker: toggles select mode, finds the best media for each pick and saves it
+// to Downloads/Pinterest Pins/<search> <date>/, or a collection folder (folder name and layout are settings).
+
+// Where files go, inside the browser's download folder. Changed on the settings page (options.html).
+const DEFAULT_SETTINGS = { root: 'Pinterest Pins', layout: 'search-date' };
+async function getSettings() {
+  const { pinpickSettings } = await chrome.storage.local.get('pinpickSettings');
+  return { ...DEFAULT_SETTINGS, ...(pinpickSettings || {}) };
+}
+// "Inspiration/Pinterest" is allowed: each part is cleaned on its own.
+function rootPath(root) {
+  const parts = String(root || '').split('/').filter((p) => p.replace(/[.\s]/g, '')).map((p) => sanitize(p, 60));
+  return parts.length ? parts.join('/') : DEFAULT_SETTINGS.root;
+}
+function subfolderFor(item, layout, collection) {
+  // A collection: every pick, from any search, goes into one folder the user named.
+  if (layout === 'collection') return String(collection || '').trim() || 'Collection';
+  const topic = item.topic || (item.folder || 'Pins').replace(/ \d{4}-\d{2}-\d{2}$/, '');
+  const day = item.day || ((item.folder || '').match(/\d{4}-\d{2}-\d{2}$/) || [''])[0];
+  if (layout === 'search') return topic;
+  if (layout === 'date') return day;
+  if (layout === 'none') return '';
+  return item.folder || `${topic} ${day}`;
+}
+const PINTEREST = /^https?:\/\/([a-z0-9-]+\.)*pinterest\.[a-z.]+\//i;
+const CONCURRENCY = 4;
+
+// ============================================================================
+// Toggle select mode
+// ============================================================================
+
+async function injectInto(tabId) {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['page-probe.js'], world: 'MAIN' }).catch(() => {});
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['boards.js', 'content.js'] });
+}
+
+async function toggle(tab) {
+  if (!tab || tab.id == null) return;
+  try {
+    await chrome.tabs.sendMessage(tab.id, { type: 'pinpick:toggle' });
+    return;
+  } catch (_) {
+    // No (live) content script yet, e.g. the tab was open before install or an update.
+  }
+  if (tab.url && PINTEREST.test(tab.url)) {
+    try {
+      await injectInto(tab.id);
+      await chrome.tabs.sendMessage(tab.id, { type: 'pinpick:toggle' });
+    } catch (err) {
+      console.warn('Pinpick: could not start on this tab', err);
+    }
+  } else {
+    chrome.tabs.create({ url: 'https://www.pinterest.com/' });
+  }
+}
+
+chrome.action.onClicked.addListener(toggle);
+
+chrome.commands.onCommand.addListener(async (command, tab) => {
+  if (command !== 'toggle-select') return;
+  if (!tab) [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  toggle(tab);
+});
+
+// ============================================================================
+// Badge = number of picks waiting
+// ============================================================================
+
+async function updateBadge() {
+  const { pinpickTray = [] } = await chrome.storage.local.get('pinpickTray');
+  const n = pinpickTray.length;
+  chrome.action.setBadgeBackgroundColor({ color: '#0A84FF' });
+  chrome.action.setBadgeText({ text: n ? String(n) : '' });
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.pinpickTray) updateBadge();
+});
+chrome.runtime.onStartup.addListener(updateBadge);
+
+// ============================================================================
+// Self-update for an unpacked install: when the files in the extension folder change
+// (new version number in manifest.json), reload and re-attach to open Pinterest tabs.
+// ============================================================================
+
+const RUNNING_VERSION = chrome.runtime.getManifest().version;
+
+async function checkForNewFiles() {
+  try {
+    if ('update_url' in chrome.runtime.getManifest()) return; // store installs update themselves
+    const res = await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' });
+    const onDisk = (await res.json()).version;
+    if (onDisk && onDisk !== RUNNING_VERSION) {
+      console.log(`Pinpick: updating ${RUNNING_VERSION} → ${onDisk}`);
+      chrome.runtime.reload();
+    }
+  } catch (_) {
+    /* manifest mid-write or unreadable; try again next time */
+  }
+}
+
+chrome.alarms.create('pinpick-update-check', { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === 'pinpick-update-check') checkForNewFiles();
+});
+
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  updateBadge();
+  // Learn again whether this browser keeps folders: Cra dropped them until 1.0.3.
+  if (reason === 'update') chrome.storage.local.remove('pinpickFlat').catch(() => {});
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: 'pinpick-folder', title: 'Open your Pinterest Pins folder', contexts: ['action'] });
+    chrome.contextMenus.create({ id: 'pinpick-settings', title: 'Settings…', contexts: ['action'] });
+  });
+  // New users start on the settings page, which shows where files will go.
+  if (reason === 'install') openSettings();
+  // Re-attach to Pinterest tabs that were already open, so nothing needs a manual reload.
+  const tabs = await chrome.tabs.query({});
+  for (const tab of tabs) {
+    if (tab.url && PINTEREST.test(tab.url)) injectInto(tab.id).catch(() => {});
+  }
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === 'pinpick-folder') {
+    folderStatus().then((f) =>
+      f.has
+        ? openSettings('folder', tab)
+        : reveal(null).then((via) => note('folder (icon menu)', via))
+    );
+  }
+  if (info.menuItemId === 'pinpick-settings') openSettings('', tab);
+});
+
+// ============================================================================
+// The settings page: one tab, always brought to you
+// ============================================================================
+
+const SETTINGS_URL = chrome.runtime.getURL('options.html');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Is a settings page really on screen? It answers only while visible.
+async function settingsVisible(section) {
+  for (let i = 0; i < 6; i++) {
+    await wait(100);
+    const res = await chrome.runtime.sendMessage({ type: 'pinpick:settings-visible', section }).catch(() => null);
+    if (res && res.visible) return true;
+  }
+  return false;
+}
+
+// Go to the settings tab if it's open, else open it right next to the current tab. Some browsers
+// (Cra, when that tab is in another space) accept "switch to this tab" and show nothing, so check,
+// and if it didn't come up, move it here: open a new one and close the old. Settings save as you go,
+// so nothing is lost.
+async function openSettings(section = '', fromTab = null) {
+  const open = (await chrome.tabs.query({}).catch(() => [])).filter((t) => (t.url || t.pendingUrl || '').startsWith(SETTINGS_URL));
+  if (open.length) {
+    const [tab] = open;
+    try {
+      await chrome.tabs.update(tab.id, { active: true });
+      await chrome.windows.update(tab.windowId, { focused: true });
+    } catch (_) {}
+    if (await settingsVisible(section)) return;
+  }
+  let near = fromTab;
+  if (!near || near.id == null) [near] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  const url = SETTINGS_URL + (section ? `#${section}` : '');
+  const beside = near && near.index >= 0 ? { windowId: near.windowId, index: near.index + 1 } : {};
+  await chrome.tabs.create({ url, active: true, ...beside }).catch(() => chrome.tabs.create({ url }));
+  if (open.length) chrome.tabs.remove(open.map((t) => t.id)).catch(() => {});
+}
+
+// ============================================================================
+// Messages from the page
+// ============================================================================
+
+let lastDownloadId = null;
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || typeof msg.type !== 'string' || msg.target === 'pinpick-offscreen') return;
+
+  if (msg.type === 'pinpick:download') {
+    saveAll(msg, sender.tab && sender.tab.id).then(sendResponse, (err) =>
+      sendResponse({ ok: false, error: String((err && err.message) || err) })
+    );
+    return true;
+  }
+
+  if (msg.type === 'pinpick:preview') {
+    resolveVideo(msg.item, { preview: true }).then(
+      (r) => sendResponse({ url: r ? r.url : null }),
+      () => sendResponse({ url: null })
+    );
+    return true;
+  }
+
+  if (msg.type === 'pinpick:reveal' && msg.from === 'folder') {
+    // A folder chosen on the settings page: browsers never tell extensions where it is, so it
+    // can't be opened in Finder. The page says which folder it is instead.
+    folderStatus().then((f) => {
+      if (!f.has) return false;
+      note('folder button', 'chosen folder');
+      sendResponse({ via: 'chosen folder', name: f.name, permission: f.permission });
+      return true;
+    }).then((handled) => {
+      if (handled) return;
+      reveal(null).then(
+        (via) => (note(`folder button (${msg.how || 'click'})`, via), sendResponse({ via })),
+        () => sendResponse({ via: 'failed' })
+      );
+    });
+    return true;
+  }
+
+  if (msg.type === 'pinpick:settings') {
+    openSettings(/^[a-z]+$/.test(msg.section || '') ? msg.section : '', sender.tab);
+    return;
+  }
+
+  // For the bar's menu: the folder the user chose, even while Downloads is in use.
+  if (msg.type === 'pinpick:chosen-folder') {
+    chosenFolder().then(sendResponse);
+    return true;
+  }
+
+  if (msg.type === 'pinpick:reveal') {
+    const label = `${msg.from === 'folder' ? 'folder button' : 'show-in-finder'} (${msg.how || 'click'}${msg.pageFocused === false ? ', page unfocused' : ''})`;
+    reveal(msg.downloadId ?? lastDownloadId, { again: msg.how === 'focus click' }).then(
+      (via) => {
+        note(label, via);
+        sendResponse({ via });
+      },
+      (err) => {
+        note('show-in-finder', 'failed: ' + err);
+        sendResponse({ via: 'failed' });
+      }
+    );
+    return true;
+  }
+
+  if (msg.type === 'pinpick:note') note(String(msg.event || 'page').slice(0, 60), String(msg.detail || '').slice(0, 300));
+
+  if (msg.type === 'pinpick:hello') checkForNewFiles();
+});
+
+// ============================================================================
+// Helpers
+// ============================================================================
+
+// A short local log (last 30 events) so a problem report can be checked instead of guessed.
+async function note(event, detail) {
+  try {
+    const { pinpickLog = [] } = await chrome.storage.local.get('pinpickLog');
+    pinpickLog.push({ at: new Date().toISOString(), event, detail });
+    await chrome.storage.local.set({ pinpickLog: pinpickLog.slice(-30) });
+  } catch (_) {}
+}
+
+function sanitize(name, max = 80) {
+  return (
+    String(name || '')
+      .replace(/[\\/:*?"<>|~\x00-\x1f]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/^[.\s]+|[.\s]+$/g, '')
+      .slice(0, max)
+      .trim() || 'Pins'
+  );
+}
+
+async function headOk(url) {
+  try {
+    const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+    return res.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function getText(url, opts) {
+  try {
+    const res = await fetch(url, opts);
+    return res.ok ? await res.text() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function extOf(url) {
+  const m = url.split(/[?#]/)[0].match(/\.([a-z0-9]+)$/i);
+  const ext = m ? m[1].toLowerCase() : 'jpg';
+  if (ext === 'cmfv') return 'mp4';
+  return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'mp4', 'mov', 'webm'].includes(ext) ? ext : 'jpg';
+}
+
+// ============================================================================
+// Images: /236x/, /474x/, /736x/ … → /originals/
+// ============================================================================
+
+const SIZE_RE = /^(https?:\/\/i\.pinimg\.com\/)(\d+x\d*(?:_RS)?|originals)\/(.+)$/i;
+
+function imageCandidates(src) {
+  const m = src.match(SIZE_RE);
+  if (!m) return [src];
+  const [, base, , rest] = m;
+  const extMatch = rest.match(/\.([a-z0-9]+)$/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
+  const stem = extMatch ? rest.slice(0, -extMatch[0].length) : rest;
+  const exts = [ext, ...['jpg', 'png', 'webp', 'gif'].filter((e) => e !== ext)];
+  return [...exts.map((e) => `${base}originals/${stem}.${e}`), `${base}736x/${rest}`, src];
+}
+
+async function resolveImage(src) {
+  for (const url of [...new Set(imageCandidates(src))]) {
+    if (await headOk(url)) return url;
+  }
+  return src;
+}
+
+// ============================================================================
+// Videos
+//   poster  i.pinimg.com/videos/thumbnails/originals/aa/bb/cc/<hash>.0000000.jpg
+//   mp4     v1.pinimg.com/videos/{mc,iht}/{720p,expMp4}/aa/bb/cc/<hash>.mp4   older pins, sound included
+//   stream  v1.pinimg.com/videos/{iht,mc}/hls/aa/bb/cc/<hash>.m3u8            newer pins: picture and sound
+//           are separate single-file fragmented MP4s (…_720w.cmfv + …_audio.cmfa) that we merge.
+// ============================================================================
+
+function videoPathFrom(url) {
+  if (!url) return null;
+  const m = url.match(/\/([0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]{16,})/i);
+  return m ? m[1] : null;
+}
+
+// The one file a media playlist points at (null if it is split over many files).
+async function singleFileOf(playlistUrl) {
+  const text = await getText(playlistUrl);
+  if (!text) return null;
+  const files = new Set();
+  for (const line of text.split(/\r?\n/)) {
+    const map = line.match(/^#EXT-X-MAP:.*URI="([^"]+)"/);
+    if (map) files.add(new URL(map[1], playlistUrl).href);
+    else if (line && !line.startsWith('#')) files.add(new URL(line.trim(), playlistUrl).href);
+  }
+  if (files.size !== 1) return null;
+  const [file] = files;
+  return /\.(cmfv|cmfa|mp4|m4v|m4a)$/i.test(file) ? file : null;
+}
+
+async function fromHls(masterUrl, { preview = false } = {}) {
+  const master = await getText(masterUrl);
+  if (!master || !master.startsWith('#EXTM3U')) return null;
+  const lines = master.split(/\r?\n/);
+
+  // Video variants, best (or for previews: around 540px) first.
+  const variants = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
+    const uri = (lines.slice(i + 1).find((l) => l && !l.startsWith('#')) || '').trim();
+    if (!uri) continue;
+    const res = lines[i].match(/RESOLUTION=(\d+)x(\d+)/);
+    const pixels = res ? +res[1] * +res[2] : 0;
+    const bw = +(lines[i].match(/BANDWIDTH=(\d+)/) || [0, 0])[1];
+    const group = (lines[i].match(/AUDIO="([^"]+)"/) || [])[1];
+    variants.push({ uri, pixels, bw, group, short: res ? Math.min(+res[1], +res[2]) : 0 });
+  }
+  if (!variants.length) return null;
+  if (preview) variants.sort((a, b) => Math.abs(a.short - 540) - Math.abs(b.short - 540));
+  else variants.sort((a, b) => b.pixels - a.pixels || b.bw - a.bw);
+
+  let video = null;
+  let chosen = null;
+  for (const v of variants) {
+    video = await singleFileOf(new URL(v.uri, masterUrl).href);
+    if (video) {
+      chosen = v;
+      break;
+    }
+  }
+  if (!video) return null;
+  if (preview) return { url: video, kind: 'videoSilent' };
+
+  // Matching audio track.
+  const audioLines = lines.filter((l) => l.startsWith('#EXT-X-MEDIA:') && /TYPE=AUDIO/.test(l));
+  const audioLine =
+    audioLines.find((l) => chosen.group && l.includes(`GROUP-ID="${chosen.group}"`)) || audioLines[0];
+  const audioUri = audioLine && (audioLine.match(/URI="([^"]+)"/) || [])[1];
+  const audio = audioUri ? await singleFileOf(new URL(audioUri, masterUrl).href) : null;
+
+  return audio ? { url: video, audioUrl: audio, kind: 'videoMux' } : { url: video, kind: 'videoSilent' };
+}
+
+async function videoFromPath(path, opts) {
+  for (const p of ['mc/720p', 'iht/720p', 'mc/expMp4', 'iht/expMp4', '720p']) {
+    const url = `https://v1.pinimg.com/videos/${p}/${path}.mp4`;
+    if (await headOk(url)) return { url, kind: 'video' };
+  }
+  for (const p of ['iht/hls', 'mc/hls']) {
+    const found = await fromHls(`https://v1.pinimg.com/videos/${p}/${path}.m3u8`, opts);
+    if (found) return found;
+  }
+  return null;
+}
+
+const videoCache = new Map(); // key -> Promise<result|null>
+
+function resolveVideo(item, opts = {}) {
+  const path =
+    videoPathFrom(item.videoUrl) ||
+    videoPathFrom(item.poster) ||
+    (/\/videos\//.test(item.src || '') && videoPathFrom(item.src));
+  const key = `${opts.preview ? 'p' : 'd'}:${path || item.pinId || item.id}`;
+  if (!videoCache.has(key)) {
+    const job = findVideo(item, path, opts);
+    videoCache.set(key, job);
+    job.then((r) => {
+      if (!r) videoCache.delete(key);
+    });
+  }
+  return videoCache.get(key);
+}
+
+async function findVideo(item, path, opts) {
+  // Pinterest's own link is a ready-made MP4: use it as is.
+  if (item.videoUrl && /\.mp4(\?|$)/i.test(item.videoUrl) && (await headOk(item.videoUrl))) {
+    return { url: item.videoUrl, kind: 'video' };
+  }
+  if (path) {
+    const found = await videoFromPath(path, opts);
+    if (found) return found;
+  }
+  // No poster to go on: read the pin's own page for its video address.
+  if (item.pinId && /^\d+$/.test(item.pinId)) {
+    const html = await getText(`https://www.pinterest.com/pin/${item.pinId}/`, { credentials: 'include' });
+    if (html) {
+      const clean = html.replace(/\\u002F/gi, '/').replace(/\\\//g, '/');
+      const urls = clean.match(/https:\/\/v\d*\.pinimg\.com\/videos\/[^"'\s\\<>]+?\.(?:mp4|m3u8)/gi) || [];
+      const direct = urls.find((u) => /\.mp4$/i.test(u));
+      if (direct && (await headOk(direct))) return { url: direct, kind: 'video' };
+      const p = videoPathFrom(urls[0]);
+      if (p) {
+        const found = await videoFromPath(p, opts);
+        if (found) return found;
+      }
+    }
+  }
+  return null;
+}
+
+// ============================================================================
+// Merging picture + sound (in the offscreen helper page)
+// ============================================================================
+
+let offscreenReady = null;
+function ensureOffscreen() {
+  if (!chrome.offscreen) return Promise.reject(new Error('offscreen API unavailable'));
+  if (!offscreenReady) {
+    offscreenReady = chrome.offscreen
+      .createDocument({
+        url: 'offscreen.html',
+        reasons: ['BLOBS'],
+        justification: 'Merge the video and audio of a Pinterest video into one MP4, and save picks into the folder chosen in settings.',
+      })
+      .catch((err) => {
+        if (!/single offscreen/i.test(String(err && err.message))) {
+          offscreenReady = null;
+          throw err;
+        }
+      });
+  }
+  return offscreenReady;
+}
+
+async function muxToBlobUrl(videoUrl, audioUrl) {
+  await ensureOffscreen();
+  const res = await chrome.runtime.sendMessage({ target: 'pinpick-offscreen', type: 'mux', videoUrl, audioUrl });
+  if (!res || !res.ok) throw new Error((res && res.error) || 'merge failed');
+  return res.url;
+}
+
+// Where picks go right now: the chosen folder if there is one and it's in use, else { has: false }
+// for Downloads. Switching to Downloads keeps the chosen folder, so switching back is one tap.
+async function folderStatus() {
+  const { place } = await getSettings();
+  return place === 'downloads' ? { has: false } : chosenFolder();
+}
+
+// The folder chosen on the settings page, if any: { has, name, permission }.
+async function chosenFolder() {
+  try {
+    await ensureOffscreen();
+    const res = await chrome.runtime.sendMessage({ target: 'pinpick-offscreen', type: 'folder-status' });
+    return res && typeof res.has === 'boolean' ? res : { has: false };
+  } catch (_) {
+    return { has: false };
+  }
+}
+
+async function saveToFolder(item, media) {
+  await ensureOffscreen();
+  const merge = media.kind === 'videoMux';
+  const ext = merge ? 'mp4' : extOf(media.url);
+  const ask = (audioUrl) =>
+    chrome.runtime.sendMessage({ target: 'pinpick-offscreen', type: 'folder-save', parts: item.parts, name: `${item.leaf}.${ext}`, url: media.url, audioUrl });
+  let res = await ask(merge ? media.audioUrl : undefined);
+  let kind = merge ? 'video' : media.kind;
+  if (merge && res && !res.ok && res.code !== 'permission') {
+    console.warn('Pinpick: could not add sound, saving picture only', res.error);
+    res = await ask(undefined);
+    kind = 'videoSilent';
+  }
+  if (!res || !res.ok) throw Object.assign(new Error((res && res.error) || 'could not save into the folder'), { code: res && res.code });
+  return { kind, id: null, inFolder: null, path: res.path };
+}
+
+const blobDownloads = new Map(); // downloadId -> blob URL
+
+// chrome.downloads.download() resolves when a download *starts*. Wait until it is on disk,
+// so progress is honest and "Show in Finder" has a finished file to point at.
+function waitForDownload(id, timeoutMs = 10 * 60 * 1000) {
+  return new Promise((resolve, reject) => {
+    let timer = null;
+    const finish = (state) => {
+      chrome.downloads.onChanged.removeListener(onChanged);
+      clearTimeout(timer);
+      state === 'complete' ? resolve(id) : reject(new Error(`download ${state}`));
+    };
+    const onChanged = (delta) => {
+      if (delta.id === id && delta.state && delta.state.current !== 'in_progress') finish(delta.state.current);
+    };
+    chrome.downloads.onChanged.addListener(onChanged);
+    timer = setTimeout(() => finish('timed out'), timeoutMs);
+    chrome.downloads.search({ id }).then(([d]) => {
+      if (d && d.state !== 'in_progress') finish(d.state);
+    });
+  });
+}
+
+// Show a saved file in Finder: the given download, else the newest Pinpick file (so the
+// folder button opens the most recent Pinterest Pins folder), else the download folder.
+async function reveal(id, { again = false } = {}) {
+  let target = null;
+  if (id != null) [target] = await chrome.downloads.search({ id });
+  if (!target || target.state !== 'complete' || target.exists === false) target = await latestPinpickFile();
+  const show = () => (target ? chrome.downloads.show(target.id) : chrome.downloads.showDefaultFolder());
+  try {
+    show();
+    // After a focus-returning click, Dia can still cover Finder as it finishes the click.
+    // Asking once more brings the same Finder window forward; it doesn't open a second one.
+    if (again) setTimeout(() => { try { show(); } catch (_) {} }, 700);
+  } catch (_) {
+    return 'failed';
+  }
+  return target ? 'file' : 'download folder';
+}
+
+async function latestPinpickFile() {
+  const { root } = await getSettings();
+  const escaped = rootPath(root).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const [latest] = await chrome.downloads.search({
+    filenameRegex: `[/\\\\]${escaped}[/\\\\]`,
+    state: 'complete',
+    exists: true,
+    orderBy: ['-endTime'],
+    limit: 1,
+  });
+  if (latest) return latest;
+  // Browsers that drop folders: the last file Pinpick saved.
+  const { pinpickLastFile } = await chrome.storage.local.get('pinpickLastFile');
+  if (pinpickLastFile == null) return null;
+  const [last] = await chrome.downloads.search({ id: pinpickLastFile });
+  return last && last.state === 'complete' && last.exists !== false ? last : null;
+}
+
+// For the settings page: where the newest Pinpick file was saved.
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg || msg.type !== 'pinpick:latest') return;
+  latestPinpickFile().then((d) => sendResponse({ path: d ? d.filename : null }), () => sendResponse({ path: null }));
+  return true;
+});
+
+chrome.downloads.onChanged.addListener((delta) => {
+  if (!blobDownloads.has(delta.id) || !delta.state) return;
+  if (delta.state.current === 'complete' || delta.state.current === 'interrupted') {
+    chrome.runtime
+      .sendMessage({ target: 'pinpick-offscreen', type: 'revoke', url: blobDownloads.get(delta.id) })
+      .catch(() => {});
+    blobDownloads.delete(delta.id);
+  }
+});
+
+// ============================================================================
+// Saving a batch
+// ============================================================================
+
+async function resolveMedia(item) {
+  const isGif = /\.gif(\?|$)/i.test(item.src || '');
+  if (item.isVideo && !isGif) {
+    const video = await resolveVideo(item);
+    if (video) return video;
+    return { url: await resolveImage(item.src || item.poster), kind: 'still' };
+  }
+  const url = await resolveImage(item.src || item.poster);
+  return { url, kind: /\.gif(\?|$)/i.test(url) ? 'gif' : 'image' };
+}
+
+// Some browsers (Cra before 1.0.3) keep only the file name and drop the folders an extension asks for. Once
+// Pinpick sees that, it names files after their folder too ("ui animation 2026-12-18 – 01_….jpg")
+// so a batch stays together in Downloads. The folders are still asked for, so a browser that
+// honours them puts the files in the right place, and Pinpick notices and goes back to plain names.
+async function landedInFolder(id, dir) {
+  const [d] = await chrome.downloads.search({ id });
+  if (!d || !d.filename) return null;
+  const want = dir.split('/').pop();
+  return d.filename.replace(/\\/g, '/').includes(`/${want}/`);
+}
+
+// A pin title for a file name: drop Pinterest's "This may contain:" lead-in, start with a capital,
+// and keep it short, cut at a word, so Finder shows the whole name.
+function fileTitle(title) {
+  let t = String(title || '')
+    .replace(/^\s*(this (may )?contains?( an image of)?|image of|photo of|picture of)\s*:?\s*/i, '')
+    .replace(/^(an?|the)\s+/i, '')
+    .replace(/\s*[|:]\s*/g, ' – ')
+    .trim();
+  t = sanitize(t, 200);
+  if (t === 'Pins' && !String(title || '').trim()) return '';
+  if (t.length > 60) t = t.slice(0, 61).replace(/\s+\S*$/, '').replace(/[\s,;–-]+$/, '');
+  return t ? t[0].toUpperCase() + t.slice(1) : '';
+}
+
+async function saveOne(item) {
+  const media = await resolveMedia(item);
+  // "01 Minimal Opal Logo on Black Background", or "01 ui animation" for a pin with no name at all.
+  const num = String(item.n).padStart(item.width, '0');
+  const named = item.title && String(item.title).trim() ? fileTitle(item.title) : '';
+  // Without folders the search is already at the front ("ui animation 2026-12-18 – 02"), so don't repeat it.
+  const leaf = named ? `${num} ${named}` : item.flat && !item.useFolder ? num : `${num} ${sanitize(item.topic || item.label, 60)}`;
+  if (item.useFolder) {
+    try {
+      return await saveToFolder({ ...item, leaf }, media);
+    } catch (err) {
+      // Lost access, or the folder is gone: this one goes to Downloads instead, so nothing is lost.
+      if (err && err.code === 'permission') item.lostFolder = true;
+      else console.warn('Pinpick: could not save into the chosen folder', err);
+      item.missedFolder = true;
+    }
+  }
+  const base = item.flat ? `${item.dir}/${sanitize(`${item.label} – ${leaf}`, 120)}` : `${item.dir}/${leaf}`;
+
+  if (media.kind === 'videoMux') {
+    try {
+      const blobUrl = await muxToBlobUrl(media.url, media.audioUrl);
+      const id = await chrome.downloads.download({ url: blobUrl, filename: `${base}.mp4`, conflictAction: 'uniquify', saveAs: false });
+      blobDownloads.set(id, blobUrl);
+      await waitForDownload(id);
+      lastDownloadId = id;
+      return { kind: 'video', id, inFolder: await landedInFolder(id, item.dir).catch(() => null) };
+    } catch (err) {
+      console.warn('Pinpick: could not add sound, saving picture only', err);
+      media.kind = 'videoSilent';
+    }
+  }
+
+  const id = await chrome.downloads.download({
+    url: media.url,
+    filename: `${base}.${extOf(media.url)}`,
+    conflictAction: 'uniquify',
+    saveAs: false,
+  });
+  await waitForDownload(id);
+  lastDownloadId = id;
+  return { kind: media.kind, id, inFolder: await landedInFolder(id, item.dir).catch(() => null) };
+}
+
+// While Pinpick saves a batch, hide the browser's own download pop-ups. In Dia, a panel opens
+// when downloads finish, and the next click only closes it, so "Show in Finder" took two clicks.
+let quietBatches = 0;
+function quietDownloadUi(quiet) {
+  quietBatches = Math.max(0, quietBatches + (quiet ? 1 : -1));
+  if (!chrome.downloads.setUiOptions) return;
+  chrome.downloads.setUiOptions({ enabled: quietBatches === 0 }).catch(() => {});
+}
+chrome.runtime.onStartup.addListener(() => quietDownloadUi(false));
+
+async function saveAll(msg, tabId) {
+  quietDownloadUi(true);
+  try {
+    return await saveBatch(msg, tabId);
+  } finally {
+    // Let the last download's own UI events settle before the browser may show pop-ups again.
+    setTimeout(() => quietDownloadUi(false), 1500);
+  }
+}
+
+async function saveBatch({ items }, tabId) {
+  if (!Array.isArray(items) || !items.length) return { ok: true, saved: 0, failed: 0 };
+
+  // Number files per folder, in pick order.
+  const counters = {};
+  const { root, layout, collection } = await getSettings();
+  const { pinpickFlat: flat = false } = await chrome.storage.local.get('pinpickFlat');
+  // A folder chosen in settings takes the place of Downloads/Pinterest Pins.
+  const folder = await folderStatus();
+  const useFolder = folder.has && folder.permission === 'granted';
+  const base = rootPath(root);
+  const queue = items.map((item) => {
+    const raw = subfolderFor(item, layout, collection);
+    const sub = raw ? sanitize(raw) : '';
+    const dir = sub ? `${base}/${sub}` : base;
+    counters[dir] = (counters[dir] || 0) + 1;
+    return { ...item, dir, n: counters[dir], flat, label: sub || base.split('/').pop(), useFolder, parts: sub ? [sub] : [] };
+  });
+  const width = Math.max(2, String(Math.max(...Object.values(counters))).length);
+  queue.forEach((q) => (q.width = width));
+
+  const total = items.length;
+  let done = 0;
+  let failed = 0;
+  let lastId = null;
+  const kinds = { image: 0, gif: 0, video: 0, videoSilent: 0, still: 0 };
+  const placed = { folder: 0, flat: 0 };
+  let inChosen = 0;
+  let missedChosen = 0;
+  let lostChosen = false;
+  let chosenPath = null;
+
+  const report = () => {
+    if (tabId == null) return;
+    chrome.tabs.sendMessage(tabId, { type: 'pinpick:progress', done, failed, total }).catch(() => {});
+  };
+  report();
+
+  async function worker() {
+    while (queue.length) {
+      const item = queue.shift();
+      try {
+        const { kind, id, inFolder, path } = await saveOne(item);
+        kinds[kind]++;
+        if (path) {
+          inChosen++;
+          chosenPath = path.split('/').slice(0, -1).join('/');
+        } else lastId = id;
+        if (item.missedFolder) missedChosen++;
+        if (item.lostFolder) lostChosen = true;
+        if (inFolder === true) placed.folder++;
+        if (inFolder === false) placed.flat++;
+      } catch (err) {
+        failed++;
+        console.warn('Pinpick: failed to save', item, err);
+      }
+      done++;
+      report();
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, total) }, worker));
+  // Did the browser keep the folders this time?
+  let flatNow = flat;
+  if (placed.flat && !placed.folder) flatNow = true;
+  if (placed.folder && !placed.flat) flatNow = false;
+  if (flatNow !== flat) {
+    await chrome.storage.local.set({ pinpickFlat: flatNow });
+    await note('folders', flatNow ? 'this browser saved straight into its download folder (no subfolders)' : 'subfolders work again');
+  }
+  if (lastId != null) chrome.storage.local.set({ pinpickLastFile: lastId }).catch(() => {});
+  if (useFolder || folder.has) {
+    note('saved', `${total - failed} of ${total}: ${inChosen} in chosen folder${missedChosen ? `, ${missedChosen} to Downloads instead` : ''}${folder.has && !useFolder ? ' (folder needs OK)' : ''}`);
+  } else note('saved', `${total - failed} of ${total}${flatNow ? ' (no folders)' : ''}`);
+  return {
+    folder: folder.has ? folder.name : null,
+    inFolder: inChosen,
+    folderPath: chosenPath,
+    folderNeedsOk: (folder.has && !useFolder) || lostChosen,
+    folderMissed: missedChosen,
+    flat: flatNow,
+    flatNew: flatNow && !flat,
+    ok: true,
+    saved: total - failed,
+    failed,
+    kinds: { ...kinds, video: kinds.video + kinds.videoSilent },
+    silent: kinds.videoSilent,
+    lastDownloadId: lastId,
+    folders: Object.keys(counters),
+  };
+}

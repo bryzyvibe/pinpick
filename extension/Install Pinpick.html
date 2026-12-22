@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Pinpick</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f5f5f7; --card:#fff; --ink:#1d1d1f; --dim:#6e6e73; --line:rgba(0,0,0,.08); --blue:#0A84FF; --code:#f0f0f3; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0b0b0c; --card:#161618; --ink:#f5f5f7; --dim:#98989d; --line:rgba(255,255,255,.09); --code:#232326; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+  main { max-width: 680px; margin: 0 auto; padding: 64px 24px 80px; }
+  header { display:flex; align-items:center; gap:16px; margin-bottom: 8px; }
+  header img { width:56px; height:56px; border-radius:14px; }
+  h1 { font-size: 34px; letter-spacing:-.02em; line-height:1.1; margin:0; }
+  .lede { color:var(--dim); font-size:18px; margin: 14px 0 36px; text-wrap: pretty; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 40px 0 12px; font-weight: 600; }
+  ol { list-style:none; padding:0; margin:0; counter-reset: s; }
+  ol > li { counter-increment: s; position:relative; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px 20px 18px 64px; margin-bottom:10px; }
+  ol > li::before { content: counter(s); position:absolute; left:20px; top:17px; width:28px; height:28px; border-radius:50%; background:var(--blue); color:#fff; font-weight:600; font-size:14px; display:grid; place-items:center; }
+  li b { font-weight: 600; }
+  .note { color:var(--dim); font-size:14.5px; margin-top:4px; display:block; }
+  code { font: 14px ui-monospace, "SF Mono", Menlo, monospace; background:var(--code); padding:2px 6px; border-radius:6px; }
+  pre { font: 14px/1.5 ui-monospace, "SF Mono", Menlo, monospace; background:var(--code); padding:12px 14px; border-radius:10px; overflow-x:auto; margin:10px 0 4px; }
+  table { width:100%; border-collapse: collapse; background:var(--card); border:1px solid var(--line); border-radius:16px; overflow:hidden; font-size:15px; }
+  td { padding: 11px 16px; border-top:1px solid var(--line); vertical-align: top; }
+  tr:first-child td { border-top:0; }
+  td:first-child { color:var(--dim); width: 42%; }
+  kbd { font: 13px -apple-system, system-ui, sans-serif; border:1px solid var(--line); border-bottom-width:2px; border-radius:6px; padding:1px 6px; background:var(--card); }
+  p { margin: 0 0 12px; }
+  footer { color:var(--dim); font-size:14px; margin-top:48px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icons/icon128.png" alt="">
+    <h1>Pinpick</h1>
+  </header>
+  <p class="lede">Select pins on Pinterest like photos on an iPhone, then save them all in full quality: photos, GIFs and videos with sound.</p>
+
+  <h2>Install (2 minutes)</h2>
+  <ol>
+    <li><b>Put this Pinpick folder somewhere permanent</b>, like your Documents folder. The browser loads Pinpick from this folder, so don't delete it or leave it in Downloads.</li>
+    <li><b>Open your browser's extensions page</b> by typing this in the address bar:
+      <span class="note">Chrome and Dia: <code>chrome://extensions</code> · Arc: <code>arc://extensions</code> · Brave: <code>brave://extensions</code> · Edge: <code>edge://extensions</code></span></li>
+    <li><b>Turn on Developer mode</b> (switch in the top-right corner; in Edge it's in the left sidebar).</li>
+    <li><b>Click “Load unpacked”</b> and choose this Pinpick folder.</li>
+    <li><b>Check where files go.</b> Pinpick opens its settings page; keep the defaults or choose your own folder name.</li>
+    <li><b>Open Pinterest</b> (reload it if it was already open). You'll see a <b>Select</b> pill at the bottom of the page.</li>
+  </ol>
+
+  <h2>How to use it</h2>
+  <table>
+    <tr><td>Start selecting</td><td><b>Select</b> pill, the toolbar icon, or <kbd>⌥</kbd><kbd>⇧</kbd><kbd>S</kbd></td></tr>
+    <tr><td>Pick a pin</td><td>Tap it. Press and drag across pins to pick many.</td></tr>
+    <tr><td>Look closer at a pin</td><td>Hover, then <b>Open</b>, or <kbd>⌘</kbd>-click. Your picks are kept.</td></tr>
+    <tr><td>Pick everything loaded</td><td><b>Select all</b> or <kbd>⌘</kbd><kbd>A</kbd></td></tr>
+    <tr><td>Save</td><td><b>Download</b> or <kbd>Return</kbd></td></tr>
+    <tr><td>Also save to a Pinterest board</td><td>The board button next to Download (when you're logged in to Pinterest). Pick a board or make one named after your search.</td></tr>
+    <tr><td>Stop selecting</td><td><b>Done</b> or <kbd>Esc</kbd></td></tr>
+    <tr><td>Open your saved pins</td><td>The folder icon in the bar, or right-click Pinpick's toolbar icon</td></tr>
+  </table>
+
+  <h2>Where your files go</h2>
+  <p><code>Downloads / Pinterest Pins / &lt;your search&gt; &lt;date&gt;</code>. Each search gets its own folder, and files are named after the pin, like <code>01 Neon logo study.jpg</code>. To rename the folder, sort by day, or <b>choose any folder you like</b> (Pictures, iCloud Drive, Dropbox), right-click Pinpick's toolbar icon and choose <b>Settings…</b></p>
+
+  <h2>Updating</h2>
+  <p>When you get a new version, replace the files in your Pinpick folder with the new ones. Pinpick notices within about 30 seconds and updates itself; there's nothing to reinstall.</p>
+
+  <footer>Works in Chrome, Dia, Arc, Brave, Edge and other Chromium browsers. Not Safari or Firefox.</footer>
+</main>
+</body>
+</html>
