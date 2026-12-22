@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.12.1
+
+- Fixed: in browsers that reuse the last save folder, like Cra, normal downloads could follow your picks into a Pinpick folder. Pinpick now notices the first time that happens, points the browser back at your download folder, and does so after every save from then on.
+
 ## 1.12.0
 
 - Adding to a folder carries on its numbering: after 09 comes 10, not another 01. This works for collections and for every other way of sorting.

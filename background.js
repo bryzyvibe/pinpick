@@ -168,6 +168,10 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   updateBadge();
   // Learn again whether this browser keeps folders: Cra dropped them until 1.0.3.
   if (reason === 'update') chrome.storage.local.remove('pinpickFlat').catch(() => {});
+  // Is the browser still pointed at a Pinpick folder from before?
+  if (reason === 'update') {
+    chrome.downloads.search({ orderBy: ['-startTime'], limit: 20 }).then((ds) => learnFollows(ds.find((d) => !d.byExtensionId))).catch(() => {});
+  }
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'pinpick-folder', title: 'Open your picks folder', contexts: ['action'] });
     chrome.contextMenus.create({ id: 'pinpick-settings', title: 'Settings…', contexts: ['action'] });
@@ -839,6 +843,42 @@ async function saveOne(item) {
   return { kind: media.kind, id, inFolder: await landedInFolder(id, item.dir).catch(() => null) };
 }
 
+// Some browsers (Cra) put each download into the last folder anything was saved to, so your next normal
+// download followed your picks into their folder. When Pinpick sees that happen, it remembers, and from
+// then on ends every save with a one-byte file in the download folder itself, deleted right away. That
+// makes the download folder the last one again. (Steering the download instead would need a listener
+// that makes Chrome drop the folders and names every extension asks for.)
+const folderOf = (path) => path.replace(/[\\/][^\\/]*$/, '');
+async function pointBack() {
+  if (batches) return; // the last batch does it
+  const id = await chrome.downloads.download({ url: 'data:text/plain,-', filename: 'pinpick-done.txt', conflictAction: 'uniquify', saveAs: false });
+  try {
+    await waitForDownload(id);
+    await chrome.downloads.removeFile(id);
+  } finally {
+    await chrome.downloads.erase({ id });
+  }
+}
+// Did a normal download land in the folder Pinpick saved to just before it?
+async function followedPinpick(d) {
+  if (!d || d.byExtensionId || !d.filename) return false;
+  const [mine] = (await chrome.downloads.search({ startedBefore: d.startTime, orderBy: ['-startTime'], limit: 50 })).filter((x) => x.byExtensionId === chrome.runtime.id);
+  if (!mine || !mine.filename || !sameName(folderOf(mine.filename), folderOf(d.filename))) return false;
+  const { root, rootX } = await getSettings();
+  const inside = `${folderOf(d.filename).replace(/\\/g, '/')}/`.toLowerCase();
+  return [rootPath(root), rootPath(rootX, DEFAULT_SETTINGS.rootX)].some((x) => inside.includes(`/${x.toLowerCase()}/`));
+}
+async function learnFollows(d) {
+  if (!(await followedPinpick(d))) return;
+  await chrome.storage.local.set({ pinpickFollows: true });
+  await note('normal download', 'followed Pinpick into its folder; pointed the browser back');
+  await pointBack();
+}
+chrome.downloads.onChanged.addListener((delta) => {
+  if (!delta.state || delta.state.current !== 'complete') return;
+  chrome.downloads.search({ id: delta.id }).then(([d]) => learnFollows(d)).catch(() => {});
+});
+
 // While Pinpick saves a batch, hide the browser's own download pop-ups. In Dia, a panel opens
 // when downloads finish, and the next click only closes it, so "Show in Finder" took two clicks.
 let quietBatches = 0;
@@ -856,6 +896,8 @@ async function saveAll(msg, tabId) {
     return await saveBatch(msg, tabId);
   } finally {
     if (!--batches) handedOut.clear();
+    const { pinpickFollows } = await chrome.storage.local.get('pinpickFollows');
+    if (pinpickFollows) await pointBack().catch((err) => note('point back', String((err && err.message) || err)));
     // Let the last download's own UI events settle before the browser may show pop-ups again.
     setTimeout(() => quietDownloadUi(false), 1500);
   }
