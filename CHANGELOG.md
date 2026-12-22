@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.12.0
+
+- Adding to a folder carries on its numbering: after 09 comes 10, not another 01. This works for collections and for every other way of sorting.
+- The folder menu lists the folders already in your chosen folder, so you can collect into any of them.
+- Better file names. Pinterest names lose filler like "Image of a" and never stop on a loose word. X names use the first full line or sentence of the post.
+- Progress follows the file as it arrives, with its size for big videos, instead of waiting at 0%.
+- If the folder you chose is the one Pinpick already uses in Downloads, the menu shows it once, and Show in Finder works.
+
 ## 1.11.0
 
 - Pinpick works on X: pick photos, videos and GIFs from your feed, searches, profiles and posts. It's off until you turn it on in settings, under Sites.

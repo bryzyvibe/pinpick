@@ -949,20 +949,22 @@
   }
 
   // Progress covers both jobs: files to your Mac, then (if a board is chosen) saves on Pinterest.
-  const prog = { done: 0, total: 0, pinDone: 0, pinTotal: 0 };
-  function setProgress(done, total) {
-    prog.done = done;
-    prog.total = total;
+  const prog = { done: 0, total: 0, part: 0, got: 0, size: 0, pinDone: 0, pinTotal: 0 };
+  function setProgress(done, total, { part = 0, got = 0, size = 0 } = {}) {
+    Object.assign(prog, { done, total, part, got, size });
     paintProgress();
   }
   function paintProgress() {
     const all = prog.total + prog.pinTotal;
-    const p = all ? Math.min(1, (prog.done + prog.pinDone) / all) : 0;
+    const p = all ? Math.min(1, (prog.done + prog.part + prog.pinDone) / all) : 0;
     fill.style.width = `${Math.max(4, p * 100)}%`;
-    ring.classList.toggle('spin', prog.done + prog.pinDone === 0);
+    ring.classList.toggle('spin', p === 0);
     ringVal.style.strokeDashoffset = String(50.27 * (1 - p));
     dlLabel.textContent = `${Math.round(p * 100)}%`;
-    if (prog.done < prog.total) setStatus(`Saving <b>${Math.min(prog.done + 1, prog.total)}</b>of ${prog.total}`);
+    // Big files say how far along they are.
+    const mb = (n) => Math.round(n / 1e6);
+    const size = prog.size > 8e6 ? ` · ${mb(prog.got)}${prog.size > prog.got ? ` of ${mb(prog.size)}` : ''} MB` : '';
+    if (prog.done < prog.total) setStatus(`Saving <b>${Math.min(prog.done + 1, prog.total)}</b>of ${prog.total}${size}`);
     else if (prog.pinDone < prog.pinTotal) setStatus(`To Pinterest <b>${prog.pinDone + 1}</b>of ${prog.pinTotal}`);
     else setStatus(`Finishing…`);
   }
@@ -1275,7 +1277,7 @@
   let chosenFolder = { has: false }; // the folder picked in settings: { has, name, permission }
   const isCollection = () => destPrefs.layout === 'collection';
   const collectionName = () => String(destPrefs.collection || '').trim() || 'Collection';
-  const usesChosen = () => chosenFolder.has && destPrefs.place !== 'downloads';
+  const usesChosen = () => chosenFolder.has && !chosenFolder.same && destPrefs.place !== 'downloads';
   function setDestPrefs(st) {
     st = st || {};
     destPrefs = {
@@ -1349,7 +1351,7 @@
     cLayouts.innerHTML = Object.entries(LAYOUTS).map(([k, [label, title]]) => seg(k, k === layout, label, title)).join('');
     cPlaces.innerHTML =
       seg('downloads', !usesChosen(), 'Downloads', "Your browser's download folder") +
-      (chosenFolder.has
+      (chosenFolder.has && !chosenFolder.same
         ? seg('chosen', usesChosen(), chosenFolder.name, `The folder you chose: ${chosenFolder.name}`)
         : seg('choose', false, 'Choose a folder…', 'Pick any folder, like one in Pictures or iCloud Drive'));
     const needsOk = usesChosen() && chosenFolder.permission !== 'granted';
@@ -1363,15 +1365,21 @@
     const q = cFind.value.trim();
     const cur = isCollection() ? collectionName() : '';
     const recent = [];
+    const onDisk = chosenFolder.folders || null;
     [destPrefs.collection, ...destPrefs.collections].forEach((c) => {
-      const n = String(c || '').trim();
+      let n = String(c || '').trim();
+      // When Pinpick can see your folders, spell it as on disk, and leave out ones you've since removed.
+      const there = onDisk && onDisk.find((f) => f.toLowerCase() === n.toLowerCase());
+      if (there) n = there;
+      else if (onDisk && n !== cur) return;
       if (n && !recent.some((r) => r.toLowerCase() === n.toLowerCase())) recent.push(n);
     });
+    [...(onDisk || [])].sort((a, b) => a.localeCompare(b)).forEach((f) => recent.includes(f) || recent.push(f));
     cRows = [];
     const row = (name, icon, label) => {
       cRows.push(name);
       const i = cRows.length - 1;
-      return `<button class="row coll${i === cHi ? ' hi' : ''}" data-row="${i}" role="option"><span class="thumb">${icon}</span><span class="name">${label}</span>${name === cur ? TICK_ICON : ''}</button>`;
+      return `<button class="row coll${i === cHi ? ' hi' : ''}" data-row="${i}" role="option"><span class="thumb">${icon}</span><span class="name">${label}</span>${name.toLowerCase() === cur.toLowerCase() ? TICK_ICON : ''}</button>`;
     };
     let html = '';
     if (q && !recent.some((c) => c.toLowerCase() === q.toLowerCase())) html += row(q, PLUS_ICON, `New collection “${escHtml(q)}”`);
@@ -1630,6 +1638,7 @@
       }
       else flash(`Saved ${res.saved}${detail}${pinNote} ✓`, 'ok', hold);
       lastSavedId = res.lastDownloadId ?? null;
+      loadChosenFolder(); // a new collection, or a location Pinpick just learned about
       // The next step: reconnect the folder, offer one where folders get dropped, or Show in Finder.
       if (res.folderNeedsOk) showReveal(hold, 'reconnect');
       else if (res.flat && !res.folder) showReveal(hold, 'choosefolder');
@@ -1651,7 +1660,7 @@
     if (!msg) return;
     if (msg.type === 'pinpick:toggle') setActive(!state.active);
     else if (msg.type === 'pinpick:site-off' && msg.site === S.id) document.dispatchEvent(new CustomEvent('pinpick:shutdown'));
-    else if (msg.type === 'pinpick:progress' && state.busy) setProgress(msg.done, msg.total);
+    else if (msg.type === 'pinpick:progress' && state.busy) setProgress(msg.done, msg.total, msg);
   });
 
   try {

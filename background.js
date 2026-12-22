@@ -1,6 +1,8 @@
 // Pinpick service worker: toggles select mode, finds the best media for each pick and saves it
 // to Downloads/Pinterest Pins/<search> <date>/ (X Posts for X), or a collection folder (folder name and layout are settings).
 
+importScripts('names.js'); // PinpickNames: file names and numbers
+
 // Where files go, inside the browser's download folder. Changed on the settings page (options.html).
 const DEFAULT_SETTINGS = { root: 'Pinterest Pins', rootX: 'X Posts', layout: 'search-date' };
 async function getSettings() {
@@ -278,8 +280,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   // For the bar's menu: the folder the user chose, even while Downloads is in use.
   if (msg.type === 'pinpick:chosen-folder') {
-    chosenFolder().then(sendResponse);
+    folderForMenu().then(sendResponse);
     return true;
+  }
+
+  // From the offscreen page, while it fetches a pick.
+  if (msg.type === 'pinpick:bytes') {
+    const onBytes = byteJobs.get(msg.job);
+    if (onBytes) onBytes(msg.got, msg.size);
+    return;
   }
 
   if (msg.type === 'pinpick:reveal') {
@@ -532,9 +541,22 @@ function ensureOffscreen() {
   return offscreenReady;
 }
 
-async function muxToBlobUrl(videoUrl, audioUrl) {
+// Fetches running in the offscreen page: job -> onBytes(got, size).
+const byteJobs = new Map();
+let lastJob = 0;
+async function askWithProgress(msg, onBytes) {
+  const job = `${Date.now()}-${++lastJob}`;
+  if (onBytes) byteJobs.set(job, onBytes);
+  try {
+    return await chrome.runtime.sendMessage({ target: 'pinpick-offscreen', job, ...msg });
+  } finally {
+    byteJobs.delete(job);
+  }
+}
+
+async function muxToBlobUrl(videoUrl, audioUrl, onBytes) {
   await ensureOffscreen();
-  const res = await chrome.runtime.sendMessage({ target: 'pinpick-offscreen', type: 'mux', videoUrl, audioUrl });
+  const res = await askWithProgress({ type: 'mux', videoUrl, audioUrl }, onBytes);
   if (!res || !res.ok) throw new Error((res && res.error) || 'merge failed');
   return res.url;
 }
@@ -543,7 +565,94 @@ async function muxToBlobUrl(videoUrl, audioUrl) {
 // for Downloads. Switching to Downloads keeps the chosen folder, so switching back is one tap.
 async function folderStatus() {
   const { place } = await getSettings();
-  return place === 'downloads' ? { has: false } : chosenFolder();
+  return place === 'downloads' || (await chosenIsDownloads()) ? { has: false } : chosenFolder();
+}
+
+// Somebody can choose the very folder Pinpick already makes in Downloads. Then both locations are one
+// place, and Downloads is the better way in: Show in Finder works. Browsers don't say where a chosen
+// folder is, so Pinpick finds out by looking for a file it has just downloaded (learnIfSame).
+async function chosenIsDownloads() {
+  const { pinpickSame, pinpickFlat } = await chrome.storage.local.get(['pinpickSame', 'pinpickFlat']);
+  return !!pinpickSame && !pinpickFlat && pinpickSame === rootPath((await getSettings()).root);
+}
+async function look(ask) {
+  try {
+    await ensureOffscreen();
+    return (await chrome.runtime.sendMessage({ target: 'pinpick-offscreen', type: 'folder-look', ...ask })) || {};
+  } catch (_) {
+    return {};
+  }
+}
+const lastPart = (path) => path.split('/').pop();
+const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+
+async function learnIfSame(id, root, parts) {
+  const chosen = await chosenFolder();
+  if (!chosen.has || !sameName(chosen.name, lastPart(root)) || (await chosenIsDownloads())) return;
+  const [d] = await chrome.downloads.search({ id });
+  if (!d || !d.filename) return;
+  const { same } = await look({ parts, holds: { name: d.filename.split(/[\\/]/).pop(), size: d.fileSize } });
+  if (!same) return;
+  await chrome.storage.local.set({ pinpickSame: root });
+  note('location', 'the chosen folder is the one in Downloads');
+}
+
+// For the bar's menu: the chosen folder, and the folders already there to collect into.
+async function folderForMenu() {
+  const chosen = await chosenFolder();
+  if (!chosen.has) return chosen;
+  const { root, rootX, place } = await getSettings();
+  const same = await chosenIsDownloads();
+  const twin = sameName(chosen.name, lastPart(rootPath(root)));
+  if (chosen.permission !== 'granted' || (place === 'downloads' && !twin)) return { ...chosen, same };
+  const { folders } = await look({});
+  if (!folders) return { ...chosen, same };
+  if (twin) await rememberTops(Object.fromEntries(folders.map((f) => [`${rootPath(root)}/${f.name}`, f.top])));
+  const skip = rootPath(rootX, DEFAULT_SETTINGS.rootX).split('/')[0];
+  return { ...chosen, same, folders: folders.map((f) => f.name).filter((n) => !sameName(n, skip) && !/\d{4}-\d{2}-\d{2}$/.test(n)) };
+}
+
+// ============================================================================
+// Numbers: new picks carry on from the highest number already in their folder
+// ============================================================================
+
+// The highest number Pinpick knows of in each Downloads folder, for when it can't look inside.
+async function rememberTops(tops) {
+  const { pinpickTops = {} } = await chrome.storage.local.get('pinpickTops');
+  for (const [dir, top] of Object.entries(tops)) pinpickTops[dir.toLowerCase()] = top;
+  await chrome.storage.local.set({ pinpickTops });
+}
+
+async function highestInDownloads(dir, label, flat) {
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const place = flat ? `${esc(label)} – ` : `${dir.split('/').map(esc).join('[/\\\\]')}[/\\\\]`;
+  const found = await chrome.downloads.search({ filenameRegex: `(?i)[/\\\\]${place}\\d+[ _][^/\\\\]*$`, state: 'complete', limit: 0 }).catch(() => []);
+  const names = found.filter((d) => d.exists !== false).map((d) => d.filename.split(/[\\/]/).pop());
+  return PinpickNames.highest(flat ? names.map((n) => n.slice(label.length + 3)) : names);
+}
+
+// Numbers handed to batches still being saved (two tabs can save into one folder at once).
+const handedOut = new Map(); // dir -> highest number
+let batches = 0;
+let numbering = Promise.resolve();
+function takeNumbers(dir, count, opts) {
+  const job = numbering.then(async () => {
+    const top = Math.max(await highestIn(dir, opts), handedOut.get(dir.toLowerCase()) || 0);
+    handedOut.set(dir.toLowerCase(), top + count);
+    if (!opts.useFolder) await rememberTops({ [dir]: top + count });
+    return top;
+  });
+  numbering = job.catch(() => {});
+  return job;
+}
+async function highestIn(dir, { parts, label, flat, useFolder, twin }) {
+  const seen = useFolder || twin ? (await look({ parts })).top : null;
+  if (useFolder) return seen || 0;
+  if (seen != null && (await chosenIsDownloads())) return seen;
+  const saved = await highestInDownloads(dir, label, flat);
+  if (seen != null) return Math.max(seen, saved);
+  const { pinpickTops = {} } = await chrome.storage.local.get('pinpickTops');
+  return Math.max(saved, pinpickTops[dir.toLowerCase()] || 0);
 }
 
 // The folder chosen on the settings page, if any: { has, name, permission }.
@@ -562,7 +671,7 @@ async function saveToFolder(item, media) {
   const merge = media.kind === 'videoMux';
   const ext = merge ? 'mp4' : extOf(media.url);
   const ask = (audioUrl) =>
-    chrome.runtime.sendMessage({ target: 'pinpick-offscreen', type: 'folder-save', parts: item.parts, name: `${item.leaf}.${ext}`, url: media.url, audioUrl });
+    askWithProgress({ type: 'folder-save', parts: item.parts, name: `${item.leaf}.${ext}`, url: media.url, audioUrl }, item.onBytes);
   let res = await ask(merge ? media.audioUrl : undefined);
   let kind = merge ? 'video' : media.kind;
   if (merge && res && !res.ok && res.code !== 'permission') {
@@ -578,22 +687,32 @@ const blobDownloads = new Map(); // downloadId -> blob URL
 
 // chrome.downloads.download() resolves when a download *starts*. Wait until it is on disk,
 // so progress is honest and "Show in Finder" has a finished file to point at.
-function waitForDownload(id, timeoutMs = 10 * 60 * 1000) {
+// Gives up only when nothing has arrived for ten minutes.
+function waitForDownload(id, onBytes, stallMs = 10 * 60 * 1000) {
   return new Promise((resolve, reject) => {
     let timer = null;
+    let got = -1;
+    let movedAt = Date.now();
     const finish = (state) => {
       chrome.downloads.onChanged.removeListener(onChanged);
-      clearTimeout(timer);
+      clearInterval(timer);
       state === 'complete' ? resolve(id) : reject(new Error(`download ${state}`));
     };
     const onChanged = (delta) => {
       if (delta.id === id && delta.state && delta.state.current !== 'in_progress') finish(delta.state.current);
     };
     chrome.downloads.onChanged.addListener(onChanged);
-    timer = setTimeout(() => finish('timed out'), timeoutMs);
-    chrome.downloads.search({ id }).then(([d]) => {
-      if (d && d.state !== 'in_progress') finish(d.state);
-    });
+    const check = async () => {
+      const [d] = await chrome.downloads.search({ id }).catch(() => []);
+      if (d && d.state !== 'in_progress') return finish(d.state);
+      if (d && d.bytesReceived !== got) {
+        got = d.bytesReceived;
+        movedAt = Date.now();
+        if (onBytes) onBytes(got, Math.max(0, d.totalBytes));
+      } else if (Date.now() - movedAt > stallMs) finish('timed out');
+    };
+    timer = setInterval(check, 400);
+    check();
   });
 }
 
@@ -676,25 +795,11 @@ async function landedInFolder(id, dir) {
   return d.filename.replace(/\\/g, '/').includes(`/${want}/`);
 }
 
-// A pin title for a file name: drop Pinterest's "This may contain:" lead-in, start with a capital,
-// and keep it short, cut at a word, so Finder shows the whole name.
-function fileTitle(title) {
-  let t = String(title || '')
-    .replace(/^\s*(this (may )?contains?( an image of)?|image of|photo of|picture of)\s*:?\s*/i, '')
-    .replace(/^(an?|the)\s+/i, '')
-    .replace(/\s*[|:]\s*/g, ' – ')
-    .trim();
-  t = sanitize(t, 200);
-  if (t === 'Pins' && !String(title || '').trim()) return '';
-  if (t.length > 60) t = t.slice(0, 61).replace(/\s+\S*$/, '').replace(/[\s,;–-]+$/, '');
-  return t ? t[0].toUpperCase() + t.slice(1) : '';
-}
-
 async function saveOne(item) {
   const media = await resolveMedia(item);
   // "01 Minimal Opal Logo on Black Background", or "01 ui animation" for a pin with no name at all.
   const num = String(item.n).padStart(item.width, '0');
-  const named = item.title && String(item.title).trim() ? fileTitle(item.title) : '';
+  const named = PinpickNames.nameFor(item);
   // Without folders the search is already at the front ("ui animation 2026-12-18 – 02"), so don't repeat it.
   const leaf = named ? `${num} ${named}` : item.flat && !item.useFolder ? num : `${num} ${sanitize(item.topic || item.label, 60)}`;
   if (item.useFolder) {
@@ -711,7 +816,7 @@ async function saveOne(item) {
 
   if (media.kind === 'videoMux') {
     try {
-      const blobUrl = await muxToBlobUrl(media.url, media.audioUrl);
+      const blobUrl = await muxToBlobUrl(media.url, media.audioUrl, item.onBytes);
       const id = await chrome.downloads.download({ url: blobUrl, filename: `${base}.mp4`, conflictAction: 'uniquify', saveAs: false });
       blobDownloads.set(id, blobUrl);
       await waitForDownload(id);
@@ -729,7 +834,7 @@ async function saveOne(item) {
     conflictAction: 'uniquify',
     saveAs: false,
   });
-  await waitForDownload(id);
+  await waitForDownload(id, item.onBytes);
   lastDownloadId = id;
   return { kind: media.kind, id, inFolder: await landedInFolder(id, item.dir).catch(() => null) };
 }
@@ -746,9 +851,11 @@ chrome.runtime.onStartup.addListener(() => quietDownloadUi(false));
 
 async function saveAll(msg, tabId) {
   quietDownloadUi(true);
+  batches++;
   try {
     return await saveBatch(msg, tabId);
   } finally {
+    if (!--batches) handedOut.clear();
     // Let the last download's own UI events settle before the browser may show pop-ups again.
     setTimeout(() => quietDownloadUi(false), 1500);
   }
@@ -757,13 +864,15 @@ async function saveAll(msg, tabId) {
 async function saveBatch({ items }, tabId) {
   if (!Array.isArray(items) || !items.length) return { ok: true, saved: 0, failed: 0 };
 
-  // Number files per folder, in pick order.
+  // Number files per folder, in pick order, carrying on from what's already there.
   const counters = {};
   const { root, rootX, layout, collection } = await getSettings();
   const { pinpickFlat: flat = false } = await chrome.storage.local.get('pinpickFlat');
   // A folder chosen in settings takes the place of Downloads/Pinterest Pins.
   const folder = await folderStatus();
   const useFolder = folder.has && folder.permission === 'granted';
+  const kept = useFolder ? folder : await chosenFolder();
+  const twin = kept.has && kept.permission === 'granted' && sameName(kept.name, lastPart(rootPath(root)));
   const queue = items.map((item) => {
     // X picks get their own folder, except in a collection, which holds picks from every site.
     const ownFolder = item.site === 'x' && layout !== 'collection' ? rootPath(rootX, DEFAULT_SETTINGS.rootX) : '';
@@ -774,8 +883,17 @@ async function saveBatch({ items }, tabId) {
     counters[dir] = (counters[dir] || 0) + 1;
     return { ...item, dir, n: counters[dir], flat, label: sub || base.split('/').pop(), useFolder, parts: [...ownFolder.split('/').filter(Boolean), ...(sub ? [sub] : [])] };
   });
-  const width = Math.max(2, String(Math.max(...Object.values(counters))).length);
-  queue.forEach((q) => (q.width = width));
+  for (const [dir, count] of Object.entries(counters)) {
+    const mine = queue.filter((q) => q.dir === dir);
+    const { parts, label } = mine[0];
+    // Pinpick's own folder in Downloads can be looked into when it's also the chosen folder.
+    const mirrored = twin && dir.startsWith(rootPath(root));
+    const top = await takeNumbers(dir, count, { parts, label, flat, useFolder, twin: mirrored });
+    mine.forEach((q) => {
+      q.n += top;
+      q.width = Math.max(2, String(top + count).length);
+    });
+  }
 
   const total = items.length;
   let done = 0;
@@ -787,23 +905,41 @@ async function saveBatch({ items }, tabId) {
   let missedChosen = 0;
   let lostChosen = false;
   let chosenPath = null;
+  let learned = null; // one file that landed in Pinpick's folder in Downloads
 
+  // Files on their way count for the part that has arrived, so one big video doesn't sit at 0%.
+  const arriving = new Map(); // item -> { got, size }
   const report = () => {
     if (tabId == null) return;
-    chrome.tabs.sendMessage(tabId, { type: 'pinpick:progress', done, failed, total }).catch(() => {});
+    let part = 0;
+    let got = 0;
+    let size = 0;
+    for (const a of arriving.values()) {
+      if (a.size) part += Math.min(0.99, a.got / a.size);
+      got += a.got;
+      size += a.size || a.got;
+    }
+    chrome.tabs.sendMessage(tabId, { type: 'pinpick:progress', done, failed, total, part, got, size }).catch(() => {});
   };
   report();
 
   async function worker() {
     while (queue.length) {
       const item = queue.shift();
+      item.onBytes = (got, size) => {
+        arriving.set(item, { got, size });
+        report();
+      };
       try {
         const { kind, id, inFolder, path } = await saveOne(item);
         kinds[kind]++;
         if (path) {
           inChosen++;
           chosenPath = path.split('/').slice(0, -1).join('/');
-        } else lastId = id;
+        } else {
+          lastId = id;
+          if (inFolder && item.dir.startsWith(rootPath(root)) && !learned) learned = { id, parts: item.parts };
+        }
         if (item.missedFolder) missedChosen++;
         if (item.lostFolder) lostChosen = true;
         if (inFolder === true) placed.folder++;
@@ -812,6 +948,7 @@ async function saveBatch({ items }, tabId) {
         failed++;
         console.warn('Pinpick: failed to save', item, err);
       }
+      arriving.delete(item);
       done++;
       report();
     }
@@ -826,6 +963,7 @@ async function saveBatch({ items }, tabId) {
     await chrome.storage.local.set({ pinpickFlat: flatNow });
     await note('folders', flatNow ? 'this browser saved straight into its download folder (no subfolders)' : 'subfolders work again');
   }
+  if (learned && twin) await learnIfSame(learned.id, rootPath(root), learned.parts).catch(() => {});
   if (lastId != null) chrome.storage.local.set({ pinpickLastFile: lastId }).catch(() => {});
   if (useFolder || folder.has) {
     note('saved', `${total - failed} of ${total}: ${inChosen} in chosen folder${missedChosen ? `, ${missedChosen} to Downloads instead` : ''}${folder.has && !useFolder ? ' (folder needs OK)' : ''}`);

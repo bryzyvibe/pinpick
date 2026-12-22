@@ -50,7 +50,7 @@ By default: `Downloads/Pinterest Pins/<search> <date>/01 <pin title>.jpg`
 Click the folder button in the bar to change it on the spot:
 
 - **Sort by** search and day, search, day, or no folders.
-- **Collect into** one named folder, whatever you search for, like an offline board.
+- **Collect into** one named folder, whatever you search for, like an offline board. New picks carry on its numbering.
 - **Location:** Downloads, or any folder you choose. Browsers don't tell extensions where a chosen folder is, so **Show in Finder** only works with Downloads. After a restart, the browser may ask you to allow the chosen folder again; until you do, picks go to Downloads.
 
 Everything else, like renaming the *Pinterest Pins* folder, is under **All settings**, or right-click the toolbar icon → **Settings…**

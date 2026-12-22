@@ -61,16 +61,6 @@
     return m ? `${m[1]}?format=${m[2] || 'jpg'}&name=orig` : null;
   }
 
-  // "@handle – first words of the post", without links.
-  function titleOf(handle, text, alt) {
-    const plain = (s) => String(s || '')
-      .replace(/https?:\/\/\S+/g, '')
-      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-      .replace(/\s+/g, ' ')
-      .trim();
-    return [handle && `@${handle}`, (plain(text) || plain(alt)).slice(0, 100)].filter(Boolean).join(' – ');
-  }
-
   function describe(tile, media) {
     const el = media || mediaIn(tile);
     const x = lookUp(tile);
@@ -85,7 +75,9 @@
       isVideo: x ? x.type !== 'photo' : isVideoEl(el),
       isGif: !!x && x.type === 'animated_gif',
       alt: (x && x.alt) || alt,
-      title: titleOf(handle, x && x.text, (x && x.alt) || alt),
+      handle,
+      text: ((x && x.text) || '').slice(0, 400), // names.js makes the file name from these
+      title: handle ? `@${handle}` : '',
       link: handle && id ? `https://x.com/${handle}/status/${id}` : null,
     };
   }

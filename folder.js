@@ -49,6 +49,64 @@ const PinpickFolder = (() => {
     return { has: true, name: handle.name, permission };
   }
 
+  async function granted() {
+    const root = await get();
+    return root && (await root.queryPermission({ mode: 'readwrite' })) === 'granted' ? root : null;
+  }
+  async function namesIn(dir) {
+    const files = [];
+    const dirs = [];
+    for await (const [name, handle] of dir.entries()) {
+      if (!name.startsWith('.')) (handle.kind === 'file' ? files : dirs).push(name);
+    }
+    return { files, dirs };
+  }
+
+  // A folder inside another, whatever its capitals: "launch videos" is "Launch Videos".
+  async function sub(dir, name, create = false) {
+    try {
+      return await dir.getDirectoryHandle(name);
+    } catch (err) {
+      if (!err || err.name !== 'NotFoundError') throw err;
+      const twin = (await namesIn(dir)).dirs.find((d) => d.toLowerCase() === name.toLowerCase());
+      return dir.getDirectoryHandle(twin || name, { create });
+    }
+  }
+
+  // The highest file number in <chosen folder>/<parts…>, so new picks carry on from there.
+  // 0 for a folder that isn't there yet, null when Pinpick can't look.
+  async function highest(parts) {
+    let dir = await granted();
+    if (!dir) return null;
+    try {
+      for (const part of parts) dir = await sub(dir, part);
+      return PinpickNames.highest((await namesIn(dir)).files);
+    } catch (err) {
+      return err && err.name === 'NotFoundError' ? 0 : null;
+    }
+  }
+
+  // The folders inside the chosen folder, each with its highest number: [{ name, top }].
+  async function folders() {
+    const root = await granted();
+    if (!root) return null;
+    const { dirs } = await namesIn(root);
+    return Promise.all(dirs.map(async (name) => ({ name, top: PinpickNames.highest((await namesIn(await root.getDirectoryHandle(name))).files) })));
+  }
+
+  // Is this just-downloaded file in the chosen folder? Then the two are the same place.
+  async function holds(parts, name, size) {
+    let dir = await granted();
+    if (!dir) return false;
+    try {
+      for (const part of parts) dir = await sub(dir, part);
+      const file = await (await dir.getFileHandle(name)).getFile();
+      return file.size === size && Math.abs(Date.now() - file.lastModified) < 10 * 60 * 1000;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // "01_123.jpg", then "01_123 (2).jpg" while the name is taken.
   async function newFile(dir, name) {
     const dot = name.lastIndexOf('.');
@@ -75,7 +133,7 @@ const PinpickFolder = (() => {
       throw Object.assign(new Error('Pinpick needs your OK to use the folder again'), { code: 'permission' });
     }
     let dir = root;
-    for (const part of parts) dir = await dir.getDirectoryHandle(part, { create: true });
+    for (const part of parts) dir = await sub(dir, part, true);
     const file = await newFile(dir, name);
     const out = await file.createWritable();
     try {
@@ -89,5 +147,5 @@ const PinpickFolder = (() => {
     return [root.name, ...parts, file.name].join('/');
   }
 
-  return { get, set, clear, status, write };
+  return { get, set, clear, status, write, highest, folders, holds };
 })();

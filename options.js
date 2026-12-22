@@ -185,6 +185,9 @@ $('open').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'pi
 
 async function refreshChosen() {
   kept = await PinpickFolder.status();
+  // The chosen folder can turn out to be the one in Downloads: one place, so show one.
+  const { pinpickSame, pinpickFlat } = await chrome.storage.local.get(['pinpickSame', 'pinpickFlat']);
+  if (pinpickSame && !pinpickFlat && pinpickSame === rootPath(settings.root)) kept = { has: false };
   chosen = settings.place === 'downloads' ? { has: false } : kept;
   render();
   refreshSites();
@@ -203,6 +206,7 @@ $('choose').addEventListener('click', async () => {
     return;
   }
   await PinpickFolder.set(handle);
+  await chrome.storage.local.remove('pinpickSame'); // learned again from the next download
   settings.place = 'chosen';
   await refreshChosen();
   save();
