@@ -99,7 +99,7 @@
     });
   });
 
-  // Board saving (boards.js): send Pinterest's own /resource/ requests from the page itself, so they
+  // Board saving (pinterest-boards.js): send Pinterest's own /resource/ requests from the page itself, so they
   // are exactly what the site's Save button sends. Only /resource/ addresses on this site.
   if (prev < 2) document.addEventListener('pinpick:pin-call', (e) => {
     let req;

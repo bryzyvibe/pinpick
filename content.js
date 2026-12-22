@@ -1,7 +1,9 @@
-// Pinpick content script: iPhone-Photos-style select mode for Pinterest, with a pick tray
-// that survives navigation, reloads and tabs.
+// Pinpick content script: iPhone-Photos-style select mode, with a pick tray that survives
+// navigation, reloads and tabs. The same on every site; what differs is in sites/.
 (() => {
   'use strict';
+  const S = globalThis.PinpickSite; // sites/pinterest.js or sites/x.js
+  if (!S) return;
   const VERSION = (() => {
     try {
       return chrome.runtime.getManifest().version;
@@ -21,9 +23,7 @@
 
   const ID_ATTR = 'data-pinpick-id';
   const SEL_ATTR = 'data-pinpick-sel';
-  const TILE_SELECTOR = '[data-grid-item="true"], [data-test-id="pin"]';
   const VIDEO_SELECTOR = 'video:not(.pinpick-preview)';
-  const MEDIA_SELECTOR = `img[src*="pinimg.com"], ${VIDEO_SELECTOR}`;
   const STORE_KEY = 'pinpickTray';
   const TOPIC_KEY = 'pinpick:topic';
 
@@ -86,28 +86,8 @@
   // Where picks get filed: the search / board you came from. Pin pages inherit it,
   // so going deeper from "ui animation" still files under "ui animation".
   // ---------------------------------------------------------------------------
-  function topicFromUrl(href) {
-    const url = new URL(href);
-    const q = url.searchParams.get('q');
-    if (q && q.trim()) return q.trim();
-    const parts = url.pathname.split('/').filter(Boolean).map((p) => {
-      try {
-        return decodeURIComponent(p);
-      } catch (_) {
-        return p;
-      }
-    });
-    if (!parts.length) return 'Home feed';
-    if (parts[0] === 'pin') return null; // inherit
-    if (parts[0] === 'ideas') return parts[1] ? parts[1].replace(/-/g, ' ') : 'Ideas';
-    if (['search', 'today', 'settings', 'business', 'notifications', 'messages'].includes(parts[0])) return null;
-    if (parts.length === 1) return parts[0];
-    if (parts[1].startsWith('_')) return parts[0];
-    return parts.slice(1).map((p) => p.replace(/-/g, ' ')).join(' - ');
-  }
-
   function currentTopic() {
-    const t = topicFromUrl(location.href);
+    const t = S.topicFromUrl(location.href);
     try {
       if (t) sessionStorage.setItem(TOPIC_KEY, t);
       return t || sessionStorage.getItem(TOPIC_KEY) || 'Pins';
@@ -125,28 +105,14 @@
   // ---------------------------------------------------------------------------
   // Finding pins and their media
   // ---------------------------------------------------------------------------
-  function pinIdFromHref(href) {
-    const m = href && href.match(/\/pin\/([^/?#]+)/);
-    return m ? m[1] : null;
-  }
-
-  function bestSrc(img) {
-    const set = img.getAttribute('srcset');
-    if (set) {
-      const urls = set.split(',').map((s) => s.trim().split(/\s+/)[0]).filter(Boolean);
-      if (urls.length) return urls[urls.length - 1];
-    }
-    return img.currentSrc || img.src;
-  }
-
   // Largest picture or video in an element. Video pins often have no <img> at all — only a <video>.
   function mainMedia(scope, { skipGrid = false } = {}) {
     let best = null;
     let bestArea = 0;
-    scope.querySelectorAll(MEDIA_SELECTOR).forEach((el) => {
-      if (skipGrid && el.closest('[data-grid-item]')) return;
+    scope.querySelectorAll(S.mediaSelector).forEach((el) => {
+      if (skipGrid && S.inGrid(el)) return;
       if (host.contains(el)) return;
-      if (el.tagName === 'VIDEO' && !/pinimg\.com/.test(el.getAttribute('poster') || '') && !/pinimg\.com/.test(el.currentSrc || '')) return;
+      if (!S.isMedia(el)) return;
       const r = el.getBoundingClientRect();
       const area = r.width * r.height;
       if (area > bestArea) {
@@ -155,17 +121,6 @@
       }
     });
     return bestArea >= 50 * 50 ? best : null;
-  }
-
-  function mediaSrc(el) {
-    if (!el) return null;
-    if (el.tagName === 'VIDEO') return el.getAttribute('poster') || null;
-    return bestSrc(el);
-  }
-
-  function hashOf(url) {
-    const m = url && url.match(/\/([0-9a-f]{16,})(?:\.\d+)?\.[a-z0-9]+(?:$|\?)/i);
-    return m ? m[1] : null;
   }
 
   // The element that exactly wraps the picture, so the check mark sits on the image, not the caption.
@@ -181,71 +136,11 @@
     return box || tile;
   }
 
-  function pinIdOf(tile) {
-    const a = tile.matches('a[href*="/pin/"]') ? tile : tile.querySelector('a[href*="/pin/"]');
-    return a ? pinIdFromHref(a.getAttribute('href')) : null;
-  }
-
-  // Stable key: pin id when there's a link, otherwise the media file hash
-  // (logged-out "gated" tiles have no /pin/ link).
-  function tileIdentity(tile) {
-    const pinId = pinIdOf(tile);
-    if (pinId) return pinId;
-    for (const el of tile.querySelectorAll(MEDIA_SELECTOR)) {
-      const h = hashOf(mediaSrc(el));
-      if (h) return `h-${h}`;
-    }
-    return null;
-  }
-
-  // The tile's video address, read from Pinterest's own page data by page-probe.js (instant, no network).
-  function videoUrlOf(tile) {
-    if (!tile || !tile.matches || !tile.matches(TILE_SELECTOR)) return '';
-    tile.setAttribute('data-pinpick-ask', '');
-    document.dispatchEvent(new CustomEvent('pinpick:annotate'));
-    tile.removeAttribute('data-pinpick-ask');
-    return tile.getAttribute('data-pinpick-v') || '';
-  }
-
-  // The pin's title, read from Pinterest's own page data by page-probe.js.
-  function titleOf(tile) {
-    if (!tile || !tile.matches || !tile.matches(TILE_SELECTOR)) return '';
-    tile.setAttribute('data-pinpick-ask-t', '');
-    document.dispatchEvent(new CustomEvent('pinpick:title'));
-    tile.removeAttribute('data-pinpick-ask-t');
-    return tile.getAttribute('data-pinpick-t') || '';
-  }
-  // Picture descriptions Pinterest writes are fine names too; "Pin" alone isn't.
-  function usefulAlt(alt) {
-    const a = String(alt || '').replace(/\s+/g, ' ').trim();
-    return a.length > 3 && !/^(pin|image|photo|video)( page)?$/i.test(a) ? a.slice(0, 100) : '';
-  }
-
-  function isVideoTile(scope) {
-    if (scope.querySelector(VIDEO_SELECTOR)) return true;
-    if (videoUrlOf(scope)) return true;
-    if (scope.querySelector('[data-test-id*="video" i], [data-test-id*="duration" i]')) return true;
-    const ident = scope.querySelector('[data-test-id="PinTypeIdentifier"]');
-    if (ident && /\d:\d{2}/.test(ident.textContent)) return true;
-    return [...scope.querySelectorAll('span, div')].some(
-      (el) => el.childElementCount === 0 && /^\d{1,2}:\d{2}$/.test(el.textContent.trim())
-    );
-  }
-
-  function buildItem(id, pinId, scope, media) {
-    const video = scope.querySelector(VIDEO_SELECTOR);
-    const poster = video && /pinimg\.com/.test(video.getAttribute('poster') || '') ? video.getAttribute('poster') : null;
-    // Prefer a real still (img) for the picture; fall back to the video poster.
-    const img = media && media.tagName === 'IMG' ? media : scope.querySelector('img[src*="i.pinimg.com"]');
+  function buildItem(id, scope, media, pageId) {
     return {
       id,
-      pinId,
-      src: (img && bestSrc(img)) || poster || mediaSrc(media),
-      poster,
-      videoUrl: videoUrlOf(scope) || null,
-      isVideo: isVideoTile(scope),
-      alt: (img && img.alt) || '',
-      title: titleOf(scope) || usefulAlt(img && img.alt),
+      site: S.id,
+      ...S.describe(scope, media, pageId),
       topic: currentTopic(),
       day: today(),
       folder: `${currentTopic()} ${today()}`, // kept for picks saved by older versions
@@ -253,7 +148,7 @@
   }
 
   function decorate(tile) {
-    const id = tileIdentity(tile);
+    const id = S.tileId(tile);
     if (!id) return;
     if (tile.getAttribute(ID_ATTR) !== id) tile.setAttribute(ID_ATTR, id);
 
@@ -281,9 +176,9 @@
 
   function findTiles() {
     const tiles = new Set();
-    document.querySelectorAll(MEDIA_SELECTOR).forEach((el) => {
+    document.querySelectorAll(S.mediaSelector).forEach((el) => {
       if (host.contains(el)) return;
-      const tile = el.closest(TILE_SELECTOR) || el.closest('a[href*="/pin/"]');
+      const tile = S.tileFor(el);
       if (tile) tiles.add(tile);
     });
     return tiles;
@@ -358,7 +253,7 @@
     if (!id) return;
     if (on) {
       if (!state.tray.has(id)) {
-        state.tray.set(id, buildItem(id, pinIdOf(tile), tile, mainMedia(tile)));
+        state.tray.set(id, buildItem(id, tile, mainMedia(tile)));
       }
       tile.setAttribute(SEL_ATTR, '');
     } else {
@@ -388,13 +283,8 @@
   }
 
   // On a pin's own page (/pin/123/): add the big pin itself.
-  function closeupPinId() {
-    const m = location.pathname.match(/^\/pin\/([^/?#]+)/);
-    return m ? m[1] : null;
-  }
-
   function toggleCloseupPin() {
-    const pinId = closeupPinId();
+    const pinId = S.pageId();
     if (!pinId) return;
     if (state.tray.has(pinId)) {
       state.tray.delete(pinId);
@@ -404,8 +294,8 @@
         flash('Couldn’t find this pin’s image', 'warn');
         return;
       }
-      const scope = media.closest('[data-test-id*="closeup" i]') || media.parentElement.parentElement || document.body;
-      state.tray.set(pinId, buildItem(pinId, pinId, scope, media));
+      const scope = S.pageScope(media);
+      state.tray.set(pinId, buildItem(pinId, scope, media, pinId));
     }
     document.querySelectorAll(`[${ID_ATTR}="${CSS.escape(pinId)}"]`).forEach((t) => decorate(t));
     persist();
@@ -431,21 +321,6 @@
   const previewCache = new Map(); // tile id -> URL known to play | null (nothing playable)
   let preview = null; // { tile, video, timer, askedWorker }
 
-  // Preview files addressed straight from Pinterest's own video link, so a hover needs no lookups:
-  //   …/iht/hls/aa/bb/cc/<hash>.m3u8  →  …/iht/hls/aa/bb/cc/<hash>_360w.cmfv  (small, starts fast)
-  //   …/mc/hls/…/<hash>.m3u8 (older)  →  …/mc/720p/…/<hash>.mp4
-  function directPreviewUrls(videoUrl) {
-    if (!videoUrl) return [];
-    const u = videoUrl.split('?')[0];
-    if (/\.mp4$/i.test(u)) return [u];
-    const m = u.match(/^(https:\/\/v\d*\.pinimg\.com\/videos\/)([^/]+)\/hls\/(.+)\.m3u8$/i);
-    if (!m) return [];
-    const [, base, family, path] = m;
-    const cmfv = ['360w', '540w', '240w', '720w'].map((q) => `${base}${family}/hls/${path}_${q}.cmfv`);
-    const mp4 = [`${base}${family}/720p/${path}.mp4`];
-    return family === 'iht' ? [...cmfv, ...mp4] : [...mp4, ...cmfv];
-  }
-
   function stopPreview() {
     if (!preview) return;
     clearTimeout(preview.timer);
@@ -458,14 +333,14 @@
     preview = null;
   }
 
-  function pinterestIsPlaying(tile) {
+  function siteIsPlaying(tile) {
     return [...tile.querySelectorAll(VIDEO_SELECTOR)].some((v) => !v.paused && v.readyState > 2);
   }
 
   function startPreview(tile) {
     if (preview && preview.tile === tile) return;
     stopPreview();
-    if (!isVideoTile(tile)) return;
+    if (!S.isVideo(tile)) return;
     const token = { tile, video: null, timer: null, askedWorker: false };
     preview = token;
     // A tiny pause so sweeping the mouse across the grid doesn't start a download per tile.
@@ -474,11 +349,11 @@
 
   function runPreview(token) {
     const { tile } = token;
-    if (preview !== token || !tile.isConnected || pinterestIsPlaying(tile)) return;
+    if (preview !== token || !tile.isConnected || siteIsPlaying(tile)) return;
     const id = tile.getAttribute(ID_ATTR);
     const cached = previewCache.get(id);
     if (cached === null) return; // known to have nothing playable
-    let urls = cached ? [cached] : directPreviewUrls(videoUrlOf(tile));
+    let urls = cached ? [cached] : S.previewUrls(tile);
     const media = mainMedia(tile);
     if (!media) return;
 
@@ -500,7 +375,7 @@
           return;
         }
         token.askedWorker = true;
-        const item = state.tray.get(id) || buildItem(id, pinIdOf(tile), tile, media);
+        const item = state.tray.get(id) || buildItem(id, tile, media);
         try {
           const res = await chrome.runtime.sendMessage({ type: 'pinpick:preview', item });
           urls = res && res.url ? [res.url] : [];
@@ -542,10 +417,7 @@
 
   // Go one level deeper into a pin without losing picks or leaving select mode.
   function openTile(tile) {
-    const target =
-      tile.querySelector('a[href*="/pin/"]') ||
-      (tile.matches('a[href*="/pin/"]') ? tile : null) ||
-      tile.querySelector('[role="button"], [role="link"]');
+    const target = S.openTarget(tile);
     if (!target) return;
     passThrough = true;
     try {
@@ -1035,7 +907,7 @@
   function render() {
     const n = state.tray.size;
     const on = state.active;
-    const pinPage = !!closeupPinId();
+    const pinPage = !!S.pageId();
     const showTray = on || n > 0 || state.busy;
 
     btn.start.hidden = on;
@@ -1059,7 +931,7 @@
       if (boardsState.status === 'idle') loadBoards();
     } else closePop();
     if (pinPage) {
-      const added = state.tray.has(closeupPinId());
+      const added = state.tray.has(S.pageId());
       addLabel.textContent = added ? 'Added' : 'Add this pin';
       btn.addpin.classList.toggle('added', added);
     }
@@ -1123,9 +995,9 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Also save to a Pinterest board (boards.js does the talking to Pinterest)
+  // Also save to a Pinterest board (pinterest-boards.js does the talking to Pinterest)
   // ---------------------------------------------------------------------------
-  const PB = globalThis.PinpickBoards;
+  const PB = S.boards;
   const CHOICE_KEY = 'pinpickBoardChoice';
   const pop = $('.pop');
   const popList = $('.pop-list');

@@ -88,7 +88,7 @@
         "*://*.pinterest.dk/*"
       ],
       "js": [
-        "page-probe.js"
+        "sites/pinterest-page.js"
       ],
       "run_at": "document_idle",
       "world": "MAIN"
@@ -115,7 +115,8 @@
         "*://*.pinterest.dk/*"
       ],
       "js": [
-        "boards.js",
+        "sites/pinterest-boards.js",
+        "sites/pinterest.js",
         "content.js"
       ],
       "run_at": "document_idle"

@@ -30,8 +30,8 @@ const CONCURRENCY = 4;
 // ============================================================================
 
 async function injectInto(tabId) {
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['page-probe.js'], world: 'MAIN' }).catch(() => {});
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['boards.js', 'content.js'] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['sites/pinterest-page.js'], world: 'MAIN' }).catch(() => {});
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['sites/pinterest-boards.js', 'sites/pinterest.js', 'content.js'] });
 }
 
 async function toggle(tab) {

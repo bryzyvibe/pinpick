@@ -48,7 +48,7 @@
     return ask('pinpick:pin-call', { url, init });
   }
 
-  // One request/answer round trip with the page probe (page-probe.js, in the page's own world).
+  // One request/answer round trip with the page probe (pinterest-page.js, in the page's own world).
   function ask(type, payload) {
     return new Promise((resolve, reject) => {
       const id = Math.random().toString(36).slice(2);
@@ -77,7 +77,7 @@
     });
   }
 
-  // First choice: Pinterest's own request code, run in the page (page-probe.js finds it). The request
+  // First choice: Pinterest's own request code, run in the page (pinterest-page.js finds it). The request
   // is then exactly what the site's Save button sends, whatever headers Pinterest adds this week.
   const state = { via: '' };
   async function call(resource, method, options) {
