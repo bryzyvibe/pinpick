@@ -9,6 +9,7 @@ const PinpickNames = (() => {
 
   const tidy = (s) =>
     String(s || '')
+      .replace(/[\u00AD\u200B\u200E\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '') // invisible, and Chrome refuses file names with them
       .replace(/https?:\/\/\S+/g, ' ')
       .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"')
       .replace(/(?![©®™])[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u200D\uFE0F]/gu, ' ')
@@ -60,7 +61,7 @@ const PinpickNames = (() => {
     return isGeneric(t) ? '' : capital(shorten(t, MAX, cut));
   }
 
-  // ---- X ----
+  // ---- X and Instagram ----
   // The first thing the post says: skip replies' @names and warm-up words, stop at the first full
   // line or sentence that says something.
   function postTitle(raw) {
@@ -79,13 +80,20 @@ const PinpickNames = (() => {
     return capital(shorten(t));
   }
 
+  // Instagram describes pictures itself: "Photo by NASA on December 07, 2026. May be an image of text."
+  function altTitle(raw) {
+    const s = String(raw || '').replace(/^(?:photo|video|reel)s? (?:shared )?by [\s\S]*? on \w+ \d+, \d{4}[^.]*\.?\s*/i, '').replace(/^may be (?:an? )?(?:[\w-]+ ){0,3}?(?:image|photo|graphic|illustration|cartoon|meme|poster|screenshot|drawing) of\s*/i, '');
+    return pinTitle(s);
+  }
+
   // The name without its number, or '' when there's nothing to go on.
   function nameFor(item) {
-    if (item.site === 'x') {
-      const old = String(item.title || '').match(/^(@\w+)(?: – ([\s\S]*))?$/) || [];
+    if (item.site === 'x' || item.site === 'instagram') {
+      const old = String(item.title || '').match(/^(@[\w.]+)(?: – ([\s\S]*))?$/) || [];
       const handle = item.handle ? `@${item.handle}` : old[1] || '';
-      const words = postTitle(item.text != null ? item.text : old[2]) || pinTitle(item.alt) || (item.isGif ? 'GIF' : item.isVideo ? 'Video' : 'Photo');
-      return handle ? `${handle} – ${words}` : words;
+      const words = postTitle(item.text != null ? item.text : old[2]) || altTitle(item.alt) || (item.isGif ? 'GIF' : item.isVideo ? 'Video' : 'Photo');
+      const part = item.part ? ` (${item.part[0]} of ${item.part[1]})` : ''; // one of a carousel
+      return `${handle ? `${handle} – ` : ''}${words}${part}`;
     }
     return pinTitle(item.title) || pinTitle(item.alt);
   }

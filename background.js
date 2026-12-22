@@ -1,10 +1,14 @@
 // Pinpick service worker: toggles select mode, finds the best media for each pick and saves it
-// to Downloads/Pinterest Pins/<search> <date>/ (X Posts for X), or a collection folder (folder name and layout are settings).
+// to Downloads/Pinterest Pins/<search> <date>/ (X Posts for X, Instagram for Instagram), or a collection folder (folder name and layout are settings).
 
-importScripts('names.js'); // PinpickNames: file names and numbers
+importScripts('names.js', 'sites/instagram-post.js'); // file names and numbers; reading Instagram posts
 
 // Where files go, inside the browser's download folder. Changed on the settings page (options.html).
-const DEFAULT_SETTINGS = { root: 'Pinterest Pins', rootX: 'X Posts', layout: 'search-date' };
+const DEFAULT_SETTINGS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', layout: 'search-date' };
+// Sites with a folder of their own. Pinterest uses the main one.
+const OWN_ROOT = { x: 'rootX', instagram: 'rootInstagram' };
+const ownRoot = (site, settings) => (OWN_ROOT[site] ? rootPath(settings[OWN_ROOT[site]], DEFAULT_SETTINGS[OWN_ROOT[site]]) : '');
+const allRoots = (settings) => [rootPath(settings.root), ...Object.keys(OWN_ROOT).map((site) => ownRoot(site, settings))];
 async function getSettings() {
   const { pinpickSettings } = await chrome.storage.local.get('pinpickSettings');
   return { ...DEFAULT_SETTINGS, ...(pinpickSettings || {}) };
@@ -38,6 +42,13 @@ const SITES = {
     files: ['sites/x.js', 'content.js'],
     pages: ['https://x.com/*'],
     access: ['https://x.com/*', 'https://*.twimg.com/*'], // the site, and where its photos and videos are
+  },
+  instagram: {
+    match: /^https:\/\/www\.instagram\.com\//i,
+    page: 'sites/instagram-page.js',
+    files: ['sites/instagram-post.js', 'sites/instagram.js', 'content.js'],
+    pages: ['https://www.instagram.com/*'],
+    access: ['https://www.instagram.com/*', 'https://*.cdninstagram.com/*', 'https://*.fbcdn.net/*'],
   },
 };
 const siteOf = (url) => Object.values(SITES).find((s) => s.match.test(url || ''));
@@ -174,6 +185,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   }
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'pinpick-folder', title: 'Open your picks folder', contexts: ['action'] });
+    chrome.contextMenus.create({ id: 'pinpick-sounds', title: 'Sounds from Instagram', contexts: ['action'] });
     chrome.contextMenus.create({ id: 'pinpick-settings', title: 'Settings…', contexts: ['action'] });
   });
   // New users start on the settings page, which shows where files will go.
@@ -193,6 +205,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
         : reveal(null).then((via) => note('folder (icon menu)', via))
     );
   }
+  if (info.menuItemId === 'pinpick-sounds') openSounds(tab);
   if (info.menuItemId === 'pinpick-settings') openSettings('', tab);
 });
 
@@ -282,6 +295,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return;
   }
 
+  if (msg.type === 'pinpick:sounds') {
+    openSounds(sender.tab);
+    return;
+  }
+
   // For the bar's menu: the folder the user chose, even while Downloads is in use.
   if (msg.type === 'pinpick:chosen-folder') {
     folderForMenu().then(sendResponse);
@@ -328,9 +346,11 @@ async function note(event, detail) {
   } catch (_) {}
 }
 
+const INVISIBLE = /[\u00AD\u200B\u200E\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g; // Chrome refuses file names with these
 function sanitize(name, max = 80) {
   return (
     String(name || '')
+      .replace(INVISIBLE, '')
       .replace(/[\\/:*?"<>|~\x00-\x1f]+/g, ' ')
       .replace(/\s+/g, ' ')
       .replace(/^[.\s]+|[.\s]+$/g, '')
@@ -358,7 +378,10 @@ async function getText(url, opts) {
   }
 }
 
+const INSTAGRAM_FILE = /^https:\/\/[^/]+\.(?:cdninstagram\.com|fbcdn\.net)\//;
 function extOf(url) {
+  // Instagram converts on the way: …_n.webp?stp=dst-jpg_e35 is a JPEG.
+  if (INSTAGRAM_FILE.test(url) && /[?&]stp=[^&]*dst-jpg/.test(url)) return 'jpg';
   // X puts the format in the address instead: /media/<key>?format=png&name=orig
   const m = url.split(/[?#]/)[0].match(/\.([a-z0-9]+)$/i) || url.match(/[?&]format=(\w+)/i);
   const ext = m ? m[1].toLowerCase() : 'jpg';
@@ -373,6 +396,7 @@ function extOf(url) {
 const SIZE_RE = /^(https?:\/\/i\.pinimg\.com\/)(\d+x\d*(?:_RS)?|originals)\/(.+)$/i;
 
 function imageCandidates(src) {
+  if (INSTAGRAM_FILE.test(src)) return [src]; // already the largest; its address is signed, so it can't be changed
   // X: the original upload, then the largest sizes it makes.
   if (/^https:\/\/pbs\.twimg\.com\/.*[?&]name=orig$/.test(src)) return ['orig', '4096x4096', 'large'].map((n) => src.replace(/orig$/, n));
   const m = src.match(SIZE_RE);
@@ -386,7 +410,9 @@ function imageCandidates(src) {
 }
 
 async function resolveImage(src) {
-  for (const url of [...new Set(imageCandidates(src))]) {
+  const urls = [...new Set(imageCandidates(src))];
+  if (urls.length === 1) return src;
+  for (const url of urls) {
     if (await headOk(url)) return url;
   }
   return src;
@@ -483,7 +509,7 @@ function resolveVideo(item, opts = {}) {
     videoPathFrom(item.videoUrl) ||
     videoPathFrom(item.poster) ||
     (/\/videos\//.test(item.src || '') && videoPathFrom(item.src));
-  const key = `${opts.preview ? 'p' : 'd'}:${path || item.pinId || item.id}`;
+  const key = `${opts.preview ? 'p' : 'd'}:${path || item.videoUrl || item.pinId || item.id}`;
   if (!videoCache.has(key)) {
     const job = findVideo(item, path, opts);
     videoCache.set(key, job);
@@ -605,15 +631,16 @@ async function learnIfSame(id, root, parts) {
 async function folderForMenu() {
   const chosen = await chosenFolder();
   if (!chosen.has) return chosen;
-  const { root, rootX, place } = await getSettings();
+  const settings = await getSettings();
+  const { root, place } = settings;
   const same = await chosenIsDownloads();
   const twin = sameName(chosen.name, lastPart(rootPath(root)));
   if (chosen.permission !== 'granted' || (place === 'downloads' && !twin)) return { ...chosen, same };
   const { folders } = await look({});
   if (!folders) return { ...chosen, same };
   if (twin) await rememberTops(Object.fromEntries(folders.map((f) => [`${rootPath(root)}/${f.name}`, f.top])));
-  const skip = rootPath(rootX, DEFAULT_SETTINGS.rootX).split('/')[0];
-  return { ...chosen, same, folders: folders.map((f) => f.name).filter((n) => !sameName(n, skip) && !/\d{4}-\d{2}-\d{2}$/.test(n)) };
+  const skip = Object.keys(OWN_ROOT).map((site) => ownRoot(site, settings).split('/')[0]);
+  return { ...chosen, same, folders: folders.map((f) => f.name).filter((n) => !skip.some((x) => sameName(n, x)) && !/\d{4}-\d{2}-\d{2}$/.test(n)) };
 }
 
 // ============================================================================
@@ -739,8 +766,7 @@ async function reveal(id, { again = false } = {}) {
 }
 
 async function latestPinpickFile() {
-  const { root, rootX } = await getSettings();
-  const escaped = [rootPath(root), rootPath(rootX, DEFAULT_SETTINGS.rootX)].map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const escaped = allRoots(await getSettings()).map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const [latest] = await chrome.downloads.search({
     filenameRegex: `[/\\\\](?:${escaped})[/\\\\]`,
     state: 'complete',
@@ -772,6 +798,79 @@ chrome.downloads.onChanged.addListener((delta) => {
     blobDownloads.delete(delta.id);
   }
 });
+
+// ============================================================================
+// Instagram: get picks ready, and keep the sounds they use
+// ============================================================================
+
+// Explore, Saved and some grids only load covers, and file addresses expire. For those picks, read the
+// post's public page: without your login, so it isn't tied to your account, and one at a time.
+const FRESH_FOR = 12 * 60 * 60 * 1000;
+async function publicPost(code) {
+  if (!/^[\w-]{6,40}$/.test(code || '')) return null;
+  const html = await getText(`https://www.instagram.com/p/${code}/`, { credentials: 'omit', cache: 'no-store', headers: { accept: 'text/html' }, signal: AbortSignal.timeout(20000) });
+  return html ? PinpickInstagram.fromHtml(html, code) : null;
+}
+async function readyInstagram(items) {
+  const out = [];
+  let asked = 0;
+  let missed = 0;
+  for (const it of items) {
+    if (it.site !== 'instagram') {
+      out.push(it);
+      continue;
+    }
+    let item = it;
+    const stale = !it.complete || Date.now() - (it.pickedAt || 0) > FRESH_FOR;
+    if (stale || (it.isVideo && !it.sound)) {
+      if (asked++) await wait(400);
+      const post = await publicPost(it.code).catch(() => null);
+      if (post && post.complete) {
+        const [first] = post.slides;
+        item = { ...it, ...first, slides: post.slides.length > 1 ? post.slides : null, handle: post.handle || it.handle, text: post.text || it.text, sound: post.sound || it.sound };
+      } else if (stale) missed++;
+    }
+    const { slides, ...rest } = item;
+    // A carousel is one pick and several files.
+    if (slides) slides.forEach((s, i) => out.push({ ...rest, ...s, id: `${it.id}-${i + 1}`, part: [i + 1, slides.length] }));
+    else out.push(rest);
+  }
+  if (asked) note('instagram', `${asked} read from their public page${missed ? `, ${missed} couldn't be` : ''}`);
+  return out;
+}
+
+// The Sounds page (sounds.html) lists these, newest first.
+let keeping = Promise.resolve();
+function keepSounds(saved) {
+  const job = keeping.then(async () => {
+    if (!saved.length) return 0;
+    const { pinpickSounds: list = [] } = await chrome.storage.local.get('pinpickSounds');
+    const byId = new Map(list.map((s) => [s.id, s]));
+    const now = Date.now();
+    const seen = new Set();
+    for (const item of saved) {
+      const { sound, link, handle, savedAs } = item;
+      const old = byId.get(sound.id);
+      const from = ((old && old.from) || []).filter((f) => f.link !== link);
+      byId.delete(sound.id);
+      byId.set(sound.id, { ...sound, savedAt: now, from: [{ link, handle, file: savedAs, at: now }, ...from].slice(0, 20) });
+      seen.add(sound.id);
+    }
+    const next = [...byId.values()].sort((a, b) => b.savedAt - a.savedAt).slice(0, 1000);
+    await chrome.storage.local.set({ pinpickSounds: next });
+    return seen.size;
+  });
+  keeping = job.catch(() => {});
+  return job;
+}
+
+const SOUNDS_URL = chrome.runtime.getURL('sounds.html');
+async function openSounds(near) {
+  const old = (await chrome.tabs.query({}).catch(() => [])).filter((t) => (t.url || t.pendingUrl || '').startsWith(SOUNDS_URL));
+  const beside = near && near.index >= 0 ? { windowId: near.windowId, index: near.index + 1 } : {};
+  await chrome.tabs.create({ url: SOUNDS_URL, active: true, ...beside }).catch(() => chrome.tabs.create({ url: SOUNDS_URL }));
+  if (old.length) chrome.tabs.remove(old.map((t) => t.id)).catch(() => {});
+}
 
 // ============================================================================
 // Saving a batch
@@ -806,6 +905,7 @@ async function saveOne(item) {
   const named = PinpickNames.nameFor(item);
   // Without folders the search is already at the front ("ui animation 2026-12-18 – 02"), so don't repeat it.
   const leaf = named ? `${num} ${named}` : item.flat && !item.useFolder ? num : `${num} ${sanitize(item.topic || item.label, 60)}`;
+  item.savedAs = leaf;
   if (item.useFolder) {
     try {
       return await saveToFolder({ ...item, leaf }, media);
@@ -864,9 +964,9 @@ async function followedPinpick(d) {
   if (!d || d.byExtensionId || !d.filename) return false;
   const [mine] = (await chrome.downloads.search({ startedBefore: d.startTime, orderBy: ['-startTime'], limit: 50 })).filter((x) => x.byExtensionId === chrome.runtime.id);
   if (!mine || !mine.filename || !sameName(folderOf(mine.filename), folderOf(d.filename))) return false;
-  const { root, rootX } = await getSettings();
+  const roots = allRoots(await getSettings());
   const inside = `${folderOf(d.filename).replace(/\\/g, '/')}/`.toLowerCase();
-  return [rootPath(root), rootPath(rootX, DEFAULT_SETTINGS.rootX)].some((x) => inside.includes(`/${x.toLowerCase()}/`));
+  return roots.some((x) => inside.includes(`/${x.toLowerCase()}/`));
 }
 async function learnFollows(d) {
   if (!(await followedPinpick(d))) return;
@@ -905,10 +1005,12 @@ async function saveAll(msg, tabId) {
 
 async function saveBatch({ items }, tabId) {
   if (!Array.isArray(items) || !items.length) return { ok: true, saved: 0, failed: 0 };
+  items = await readyInstagram(items);
 
   // Number files per folder, in pick order, carrying on from what's already there.
   const counters = {};
-  const { root, rootX, layout, collection } = await getSettings();
+  const settings = await getSettings();
+  const { root, layout, collection } = settings;
   const { pinpickFlat: flat = false } = await chrome.storage.local.get('pinpickFlat');
   // A folder chosen in settings takes the place of Downloads/Pinterest Pins.
   const folder = await folderStatus();
@@ -916,8 +1018,8 @@ async function saveBatch({ items }, tabId) {
   const kept = useFolder ? folder : await chosenFolder();
   const twin = kept.has && kept.permission === 'granted' && sameName(kept.name, lastPart(rootPath(root)));
   const queue = items.map((item) => {
-    // X picks get their own folder, except in a collection, which holds picks from every site.
-    const ownFolder = item.site === 'x' && layout !== 'collection' ? rootPath(rootX, DEFAULT_SETTINGS.rootX) : '';
+    // X and Instagram picks get their own folder, except in a collection, which holds picks from every site.
+    const ownFolder = layout !== 'collection' ? ownRoot(item.site, settings) : '';
     const base = ownFolder || rootPath(root);
     const raw = subfolderFor(item, layout, collection);
     const sub = raw ? sanitize(raw) : '';
@@ -947,6 +1049,7 @@ async function saveBatch({ items }, tabId) {
   let missedChosen = 0;
   let lostChosen = false;
   let chosenPath = null;
+  const sounds = []; // saved picks that use a sound
   let learned = null; // one file that landed in Pinpick's folder in Downloads
 
   // Files on their way count for the part that has arrived, so one big video doesn't sit at 0%.
@@ -975,6 +1078,7 @@ async function saveBatch({ items }, tabId) {
       try {
         const { kind, id, inFolder, path } = await saveOne(item);
         kinds[kind]++;
+        if (item.sound) sounds.push(item);
         if (path) {
           inChosen++;
           chosenPath = path.split('/').slice(0, -1).join('/');
@@ -997,6 +1101,7 @@ async function saveBatch({ items }, tabId) {
   }
 
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, total) }, worker));
+  const soundCount = await keepSounds(sounds).catch(() => 0);
   // Did the browser keep the folders this time?
   let flatNow = flat;
   if (placed.flat && !placed.folder) flatNow = true;
@@ -1019,6 +1124,7 @@ async function saveBatch({ items }, tabId) {
     flat: flatNow,
     flatNew: flatNow && !flat,
     ok: true,
+    sounds: soundCount,
     saved: total - failed,
     failed,
     kinds: { ...kinds, video: kinds.video + kinds.videoSilent },

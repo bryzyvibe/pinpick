@@ -1,5 +1,5 @@
 // Pinpick settings page: folder name and subfolder layout, stored in chrome.storage.local.
-const DEFAULTS = { root: 'Pinterest Pins', rootX: 'X Posts', layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false };
+const DEFAULTS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false };
 const $ = (id) => document.getElementById(id);
 const rootInput = $('root');
 const preview = $('preview');
@@ -78,45 +78,53 @@ function render() {
   $('boardAuto').checked = settings.boardAuto === true;
 }
 
-// The X switch is the browser's own permission for x.com, so it's always true to what Pinpick can do.
-const X_ACCESS = { origins: ['https://x.com/*', 'https://*.twimg.com/*'] };
+// Each site's switch is the browser's own permission for it, so it's always true to what Pinpick can do.
+const SITES = [
+  { key: 'X', root: 'rootX', name: 'X', open: 'x.com', origins: ['https://x.com/*', 'https://*.twimg.com/*'] },
+  { key: 'Instagram', root: 'rootInstagram', name: 'Instagram', open: 'instagram.com', origins: ['https://www.instagram.com/*', 'https://*.cdninstagram.com/*', 'https://*.fbcdn.net/*'] },
+];
 async function refreshSites() {
-  const on = await chrome.permissions.contains(X_ACCESS).catch(() => false);
-  $('siteX').checked = on;
-  $('nameCardX').hidden = !on;
-  $('noteX').textContent = chosen.has ? `Made inside “${chosen.name}”.` : 'Made in Downloads, next to your main Pinpick folder.';
+  for (const { key, origins } of SITES) {
+    const on = await chrome.permissions.contains({ origins }).catch(() => false);
+    $(`site${key}`).checked = on;
+    $(`nameCard${key}`).hidden = !on;
+    $(`note${key}`).textContent = chosen.has ? `Made inside “${chosen.name}”.` : 'Made in Downloads, next to your main Pinpick folder.';
+  }
 }
 function siteNote(text) {
   $('siteNote').textContent = text;
   $('siteNote').hidden = !text;
 }
-$('siteX').addEventListener('change', async () => {
-  const want = $('siteX').checked;
-  siteNote('');
-  try {
-    const done = await (want ? chrome.permissions.request(X_ACCESS) : chrome.permissions.remove(X_ACCESS));
-    if (want) siteNote(done ? 'X is on. Open x.com and press Select at the bottom of the page.' : "X stays off, because your browser wasn't given the OK.");
-  } catch (err) {
-    siteNote(`Your browser couldn't switch this (${(err && err.message) || err}).`);
-  }
-  refreshSites();
-});
-chrome.permissions.onAdded.addListener(refreshSites);
-chrome.permissions.onRemoved.addListener(refreshSites);
-
-const rootXInput = $('rootX');
-let typingX = null;
-rootXInput.addEventListener('input', () => {
-  settings.rootX = rootXInput.value;
-  clearTimeout(typingX);
-  typingX = setTimeout(save, 400);
-});
-function setRootX(value) {
-  rootXInput.value = settings.rootX = rootPath(value, DEFAULTS.rootX);
+function setSiteRoot({ key, root }, value) {
+  $(`root${key}`).value = settings[root] = rootPath(value, DEFAULTS[root]);
   save();
 }
-rootXInput.addEventListener('blur', () => setRootX(rootXInput.value));
-$('resetX').addEventListener('click', () => setRootX(DEFAULTS.rootX));
+for (const site of SITES) {
+  const box = $(`site${site.key}`);
+  box.addEventListener('change', async () => {
+    const want = box.checked;
+    const ask = { origins: site.origins };
+    siteNote('');
+    try {
+      const done = await (want ? chrome.permissions.request(ask) : chrome.permissions.remove(ask));
+      if (want) siteNote(done ? `${site.name} is on. Open ${site.open} and press Select at the bottom of the page.` : `${site.name} stays off, because your browser wasn't given the OK.`);
+    } catch (err) {
+      siteNote(`Your browser couldn't switch this (${(err && err.message) || err}).`);
+    }
+    refreshSites();
+  });
+  const input = $(`root${site.key}`);
+  let typing = null;
+  input.addEventListener('input', () => {
+    settings[site.root] = input.value;
+    clearTimeout(typing);
+    typing = setTimeout(save, 400);
+  });
+  input.addEventListener('blur', () => setSiteRoot(site, input.value));
+  $(`reset${site.key}`).addEventListener('click', () => setSiteRoot(site, DEFAULTS[site.root]));
+}
+chrome.permissions.onAdded.addListener(refreshSites);
+chrome.permissions.onRemoved.addListener(refreshSites);
 
 async function save() {
   await chrome.storage.local.set({ pinpickSettings: settings });
@@ -249,14 +257,14 @@ window.addEventListener('focus', refreshChosen);
   settings = { ...DEFAULTS, ...(pinpickSettings || {}) };
   flat = (await chrome.storage.local.get('pinpickFlat')).pinpickFlat === true;
   rootInput.value = settings.root;
-  rootXInput.value = settings.rootX;
+  for (const { key, root } of SITES) $(`root${key}`).value = settings[root];
   $('welcome').hidden = !/[?&]welcome/.test(location.search) && !!pinpickSettings;
   await refreshChosen();
   highlight();
   // Show the real download folder if Pinpick has saved something before.
   const res = await chrome.runtime.sendMessage({ type: 'pinpick:latest' }).catch(() => null);
   if (res && res.path) {
-    const at = Math.max(...[rootPath(settings.root), rootPath(settings.rootX, DEFAULTS.rootX)].map((r) => res.path.lastIndexOf(`/${r.split('/')[0]}/`)));
+    const at = Math.max(...[rootPath(settings.root), ...SITES.map(({ root }) => rootPath(settings[root], DEFAULTS[root]))].map((r) => res.path.lastIndexOf(`/${r.split('/')[0]}/`)));
     if (at > 0) {
       downloadDir = res.path.slice(0, at).replace(/^\/Users\/[^/]+/, '~');
       render();

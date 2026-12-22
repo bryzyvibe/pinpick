@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.13.0
+
+- Pinpick works on Instagram: turn it on in Settings, under Sites. Pick posts and reels on your feed, profiles, Reels, Explore and saved posts. A carousel saves every photo and video in it.
+- Sounds: reels show the song they use while you're selecting, in orange when Instagram marks it as trending. Pinpick keeps a list of the sounds in everything you save, with a link to each one, so you can post with the same audio.
+
 ## 1.12.1
 
 - Fixed: in browsers that reuse the last save folder, like Cra, normal downloads could follow your picks into a Pinpick folder. Pinpick now notices the first time that happens, points the browser back at your download folder, and does so after every save from then on.

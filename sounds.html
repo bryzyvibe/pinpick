@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pinpick sounds</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f5f5f7; --card:#fff; --ink:#1d1d1f; --dim:#6e6e73; --line:rgba(0,0,0,.09); --blue:#0A84FF; --field:#ececf0; --hot:#C93400; --hotbg:rgba(255,149,0,.16); }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0b0b0c; --card:#161618; --ink:#f5f5f7; --dim:#98989d; --line:rgba(255,255,255,.1); --field:#232326; --hot:#FFB340; --hotbg:rgba(255,159,10,.16); } }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 72px; }
+  header { display:flex; align-items:center; gap:14px; }
+  header img { width:44px; height:44px; border-radius:11px; }
+  h1 { font-size: 26px; letter-spacing:-.02em; margin:0; line-height:1.15; }
+  .lede { color:var(--dim); margin: 10px 0 24px; font-size:16px; text-wrap: pretty; }
+  .tools { display:flex; gap:10px; flex-wrap:wrap; margin-bottom: 14px; }
+  input { flex:1; min-width: 200px; font: inherit; color: inherit; background: var(--field); border: 1px solid transparent; border-radius: 999px; padding: 8px 16px; outline: none; }
+  input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(10,132,255,.2); }
+  button, a.btn { font: inherit; font-size: 14px; font-weight: 600; border:0; border-radius: 999px; padding: 8px 15px; cursor: pointer; background: var(--field); color: inherit; text-decoration: none; white-space: nowrap; transition: transform .12s ease; }
+  button:active, a.btn:active { transform: scale(.97); }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  button[aria-pressed=true] { background: var(--hotbg); color: var(--hot); }
+  .btn.primary { background: var(--blue); color:#fff; }
+  ul { list-style:none; margin:0; padding:0; background:var(--card); border:1px solid var(--line); border-radius:16px; }
+  li { display:flex; gap:14px; align-items:center; padding: 14px 16px 14px 20px; }
+  li + li { border-top: 1px solid var(--line); }
+  .what { flex:1; min-width:0; }
+  .title { font-weight:600; display:flex; align-items:center; gap:8px; }
+  .title span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .hot { flex:none; font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--hotbg); color:var(--hot); }
+  .by, .from { color:var(--dim); font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .from a { color:inherit; }
+  .acts { display:flex; gap:8px; flex:none; }
+  .remove { background:none; color:var(--dim); padding:8px; }
+  .empty { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:28px 24px; color:var(--dim); text-wrap:pretty; }
+  @media (max-width: 600px) { li { flex-wrap:wrap; } .what { flex-basis:100%; } }
+</style>
+</head>
+<body>
+<main>
+  <header><img src="icons/icon128.png" alt=""><h1>Sounds</h1></header>
+  <p class="lede">The audio from Instagram reels you've saved. Open one and choose <b>Use audio</b> on your phone to post with the same sound.</p>
+  <div class="tools" id="tools" hidden>
+    <input id="find" type="search" placeholder="Find a song, artist or file" aria-label="Find a sound">
+    <button id="hot" aria-pressed="false">Trending</button>
+    <button id="copyAll">Copy all links</button>
+    <button id="csv">Save as spreadsheet</button>
+  </div>
+  <ul id="list" hidden></ul>
+  <div class="empty" id="empty" hidden></div>
+</main>
+<script src="sounds.js"></script>
+</body>
+</html>

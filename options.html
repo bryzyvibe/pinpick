@@ -47,6 +47,7 @@
   @keyframes lit { 0%, 40% { box-shadow: 0 0 0 3px var(--blue); } 100% { box-shadow: 0 0 0 3px transparent; } }
   .ask { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 14px; background: rgba(255,159,10,.12); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
   .ask span { flex: 1; min-width: 220px; }
+  .note a { color: var(--blue); }
   code { font: 13px ui-monospace, "SF Mono", Menlo, monospace; background: var(--field); padding: 1px 5px; border-radius: 5px; }
 </style>
 </head>
@@ -89,9 +90,11 @@
     <div class="choices">
       <label class="choice"><input type="checkbox" checked disabled><div><b>Pinterest</b><span>Always on</span></div></label>
       <label class="choice"><input type="checkbox" id="siteX"><div><b>X</b><span>Pick photos, videos and GIFs from posts on x.com. Your browser asks you to allow it.</span></div></label>
+      <label class="choice"><input type="checkbox" id="siteInstagram"><div><b>Instagram</b><span>Pick posts and reels on instagram.com, and keep a link to the sound each reel uses. Your browser asks you to allow it.</span></div></label>
     </div>
     <p class="note" id="siteNote" hidden></p>
-    <p class="note">On X, Pinpick only reads the posts already loaded in your tab. It never likes, reposts, follows or posts, and it never sees your password.</p>
+    <p class="note">On X and Instagram, Pinpick reads the posts already loaded in your tab. If Instagram only loaded a cover, it reads that post's public page without your login. It never likes, shares, follows or posts, and it never sees your password.</p>
+    <p class="note"><a href="sounds.html">See your saved sounds</a></p>
   </div>
 
   <div class="card" id="nameCard">
@@ -112,6 +115,15 @@
     <p class="note" id="noteX"></p>
   </div>
 
+  <div class="card" id="nameCardInstagram" hidden>
+    <h2>Folder name for Instagram</h2>
+    <div class="row">
+      <input type="text" id="rootInstagram" spellcheck="false" autocomplete="off" placeholder="Instagram">
+      <button id="resetInstagram">Reset</button>
+    </div>
+    <p class="note" id="noteInstagram"></p>
+  </div>
+
   <div class="card">
     <h2>Sort picks into</h2>
     <div class="choices">
@@ -122,7 +134,7 @@
         <div class="row" style="margin-top:8px"><input type="text" id="collection" spellcheck="false" autocomplete="off" placeholder="Brand moodboard"></div></div></label>
       <label class="choice"><input type="radio" name="layout" value="none"><div><b>No subfolders</b><span>Everything in one folder</span></div></label>
     </div>
-    <p class="note">Files are numbered in the order you picked them, carrying on from what's already in the folder, and named after the pin, like <code>01 Neon logo study.jpg</code>. A pin with no name at all gets your search instead: <code>02 ui animation.jpg</code>. X picks start with who posted them: <code>03 @handle – First line of the post.mp4</code>.</p>
+    <p class="note">Files are numbered in the order you picked them, carrying on from what's already in the folder, and named after the pin, like <code>01 Neon logo study.jpg</code>. A pin with no name at all gets your search instead: <code>02 ui animation.jpg</code>. X and Instagram picks start with who posted them: <code>03 @handle – First line of the post.mp4</code>.</p>
   </div>
 
   <div class="card">

@@ -2,7 +2,7 @@
 // navigation, reloads and tabs. The same on every site; what differs is in sites/.
 (() => {
   'use strict';
-  const S = globalThis.PinpickSite; // sites/pinterest.js or sites/x.js
+  const S = globalThis.PinpickSite; // sites/pinterest.js, sites/x.js or sites/instagram.js
   if (!S) return;
   const VERSION = (() => {
     try {
@@ -19,7 +19,7 @@
   document.getElementById('pinpick-root')?.remove();
   document.getElementById('pinpick-style')?.remove();
   document.documentElement.classList.remove('pinpick-on');
-  document.querySelectorAll('.pinpick-veil, .pinpick-mark, .pinpick-open, .pinpick-preview').forEach((el) => el.remove());
+  document.querySelectorAll('.pinpick-veil, .pinpick-mark, .pinpick-open, .pinpick-sound, .pinpick-preview').forEach((el) => el.remove());
 
   const ID_ATTR = 'data-pinpick-id';
   const SEL_ATTR = 'data-pinpick-sel';
@@ -70,6 +70,14 @@
     html.pinpick-on [${SEL_ATTR}] .pinpick-mark { background: #0A84FF; }
     html.pinpick-on [${SEL_ATTR}] .pinpick-mark svg { opacity: 1; transform: scale(1); }
     html.pinpick-on [${SEL_ATTR}] .pinpick-veil { opacity: 1; }
+    .pinpick-sound { position: absolute !important; z-index: 40 !important; pointer-events: none !important; left: 8px; top: 10px; max-width: calc(100% - 56px);
+      display: none; align-items: center; gap: 5px; height: 26px; padding: 0 10px 0 8px; border-radius: 999px; box-sizing: border-box;
+      background: rgba(22,22,24,.72); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,.14);
+      color: #fff; font: 600 11.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+    .pinpick-sound span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+    .pinpick-sound svg { width: 12px; height: 12px; flex: none; }
+    .pinpick-sound.hot { color: #FFB340; }
+    html.pinpick-on .pinpick-sound { display: inline-flex; }
     .pinpick-preview { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important;
       object-fit: cover; z-index: 39 !important; pointer-events: none !important; border-radius: inherit;
       opacity: 0; transition: opacity .2s ease; background: transparent; }
@@ -82,6 +90,9 @@
   const OPEN_SVG =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M9 7h8v8"/></svg>';
 
+  const NOTE_SVG =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
+
   // ---------------------------------------------------------------------------
   // Where picks get filed: the search / board you came from. Pin pages inherit it,
   // so going deeper from "ui animation" still files under "ui animation".
@@ -90,9 +101,9 @@
     const t = S.topicFromUrl(location.href);
     try {
       if (t) sessionStorage.setItem(TOPIC_KEY, t);
-      return t || sessionStorage.getItem(TOPIC_KEY) || 'Pins';
+      return t || sessionStorage.getItem(TOPIC_KEY) || S.noTopic || 'Pins';
     } catch (_) {
-      return t || 'Pins';
+      return t || S.noTopic || 'Pins';
     }
   }
 
@@ -130,7 +141,7 @@
     let el = box;
     while (el && el !== tile) {
       if (el.getBoundingClientRect().height > ih + 6) break;
-      box = el;
+      if (getComputedStyle(el).display !== 'inline') box = el; // marks can't be placed inside an inline link
       el = el.parentElement;
     }
     return box || tile;
@@ -170,8 +181,27 @@
       }
     }
 
+    if (S.soundOf) labelSound(tile);
+
     if (state.tray.has(id)) tile.setAttribute(SEL_ATTR, '');
     else tile.removeAttribute(SEL_ATTR);
+  }
+
+  // The sound a reel uses, on the reel, so you can pick by it. Orange when it's trending.
+  function labelSound(tile) {
+    const sound = S.soundOf(tile);
+    const text = sound ? `${sound.trending ? 'Trending · ' : ''}${sound.title}` : '';
+    let label = tile.querySelector('.pinpick-sound');
+    if (!text) return label && label.remove();
+    if (!label) {
+      label = document.createElement('div');
+      label.innerHTML = `${NOTE_SVG}<span></span>`;
+      tile.querySelector('.pinpick-mark')?.before(label);
+    }
+    const cls = `pinpick-sound${sound.trending ? ' hot' : ''}`;
+    if (label.className !== cls) label.className = cls;
+    const span = label.querySelector('span');
+    if (span.textContent !== text) span.textContent = text;
   }
 
   function findTiles() {
@@ -725,6 +755,7 @@
         <button data-act="folder" class="icon" title="Open your picks folder" aria-label="Open your picks folder">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
         </button>
+        <button data-act="sounds" class="icon" hidden title="Sounds from your saved reels" aria-label="Sounds from your saved reels">${NOTE_SVG}</button>
         <button data-act="reveal" class="reveal" hidden title="Show the files in Finder">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           <span class="rlabel">Show in Finder</span>
@@ -785,6 +816,7 @@
     clear: $('[data-act="clear"]'),
     reveal: $('[data-act="reveal"]'),
     folder: $('[data-act="folder"]'),
+    sounds: $('[data-act="sounds"]'),
     download: $('[data-act="download"]'),
     board: $('[data-act="board"]'),
     dest: $('[data-act="dest"]'),
@@ -832,6 +864,7 @@
       closeCPop();
       chrome.runtime.sendMessage({ type: 'pinpick:settings' }).catch(() => {});
     }
+    else if (act === 'sounds') chrome.runtime.sendMessage({ type: 'pinpick:sounds' }).catch(() => {});
     else if (act === 'download') download();
     else if (act === 'board') (popOpen() ? closePop() : openPop());
     else if (act === 'dest') (cpopOpen() ? closeCPop() : openCPop());
@@ -922,6 +955,7 @@
     btn.download.hidden = !showTray;
     btn.addpin.hidden = !pinPage || state.busy;
     btn.dest.hidden = !showTray;
+    btn.sounds.hidden = !S.soundOf || !showTray;
     btn.dest.disabled = state.busy;
     if (showTray) paintDest();
     else closeCPop();
@@ -1255,7 +1289,8 @@
   // ---------------------------------------------------------------------------
   // Where picks go: a folder per search (the usual), or a collection the user named.
   // ---------------------------------------------------------------------------
-  let destPrefs = { layout: 'search-date', collection: '', collections: [], prevLayout: '', root: 'Pinterest Pins', rootX: 'X Posts', place: '' };
+  let destPrefs = { layout: 'search-date', collection: '', collections: [], prevLayout: '', root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', place: '' };
+  const OWN_ROOT = { x: 'rootX', instagram: 'rootInstagram' }[S.id]; // Pinterest uses the main folder
   const cpop = $('.cpop');
   const cFind = $('.cfind');
   const cList = $('.clist');
@@ -1287,16 +1322,17 @@
       prevLayout: st.prevLayout || '',
       root: st.root || 'Pinterest Pins',
       rootX: st.rootX || 'X Posts',
+      rootInstagram: st.rootInstagram || 'Instagram',
       place: st.place || '',
     };
   }
-  // X picks get their own folder. Collections hold picks from every site, so they stay in the main one.
-  const siteRoot = () => (S.id === 'x' && !isCollection() ? destPrefs.rootX : destPrefs.root);
+  // X and Instagram picks get their own folder. Collections hold picks from every site, so they stay in the main one.
+  const siteRoot = () => (OWN_ROOT && !isCollection() ? destPrefs[OWN_ROOT] : destPrefs.root);
   const siteFolder = () => String(siteRoot()).split('/').filter(Boolean);
   function destLabel() {
     if (isCollection()) return collectionName();
     if (destPrefs.layout === 'date') return today();
-    if (destPrefs.layout === 'none') return usesChosen() && S.id !== 'x' ? chosenFolder.name : siteFolder().pop() || 'Pinterest Pins';
+    if (destPrefs.layout === 'none') return usesChosen() && !OWN_ROOT ? chosenFolder.name : siteFolder().pop() || 'Pinterest Pins';
     return currentTopic();
   }
   function paintDest() {
@@ -1344,7 +1380,7 @@
     // The exact folder the next download goes to.
     const layout = destPrefs.layout;
     const folder = { collection: collectionName(), 'search-date': `${currentTopic()} ${today()}`, search: currentTopic(), date: today(), none: '' }[layout];
-    const base = usesChosen() ? [chosenFolder.name, ...(S.id === 'x' && !isCollection() ? siteFolder() : [])] : ['Downloads', ...siteFolder()];
+    const base = usesChosen() ? [chosenFolder.name, ...(OWN_ROOT && !isCollection() ? siteFolder() : [])] : ['Downloads', ...siteFolder()];
     const parts = folder ? [...base, folder] : base;
     cPath.innerHTML = parts.map((x, i) => (i === parts.length - 1 ? `<b>${escHtml(x)}</b>` : escHtml(x))).join(' › ');
 
@@ -1617,6 +1653,7 @@
       const extras = [];
       if (k.video) extras.push(`${k.video} video${k.video > 1 ? 's' : ''}`);
       if (k.gif) extras.push(`${k.gif} GIF${k.gif > 1 ? 's' : ''}`);
+      if (res.sounds) extras.push(`${res.sounds} sound${res.sounds > 1 ? 's' : ''}`);
       const detail = extras.length ? ` · ${extras.join(', ')}` : '';
       // Keep the message and Show in Finder up for the same time, so nothing shifts under the cursor.
       const hold = res.saved ? 10000 : 6000;

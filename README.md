@@ -2,7 +2,7 @@
 
 # Pinpick
 
-Select pins on Pinterest like photos on an iPhone, then save them all at once in full quality: photos, GIFs and videos with sound. Works on X too, if you switch it on.
+Select pins on Pinterest like photos on an iPhone, then save them all at once in full quality: photos, GIFs and videos with sound. Works on X and Instagram too, if you switch them on.
 
 Works in Chrome, Dia, Cra, Arc, Brave, Edge and other Chromium browsers. Not Safari or Firefox.
 
@@ -51,6 +51,20 @@ X is off until you turn it on: right-click the toolbar icon → **Settings…** 
 - Photos are saved in their original size, and videos in the best quality X has, up to 4K. X stores GIFs as short MP4s, so that's what you get.
 - Live broadcasts can't be picked.
 
+## Use it on Instagram
+
+Instagram is off until you turn it on: right-click the toolbar icon → **Settings…** → **Sites** → **Instagram**, and allow it when your browser asks.
+
+- A pick is a whole post. A carousel saves every photo and video in it.
+- It works on your home feed, profiles, Reels, Explore, saved posts and single posts. Not on Stories.
+- Picks go to `Downloads/Instagram/<@profile or search> <date>/01 @handle – First line of the post.mp4`.
+- Photos are the largest size Instagram has. Reels are saved as the MP4 that plays everywhere, usually 720p; Instagram's sharper versions are in a format QuickTime can't open.
+- Explore and some grids only load covers. For those, Pinpick reads the post's public page without your login. If the post is from a private account, open it first and pick it there; otherwise you get the cover.
+
+### Sounds
+
+While you're selecting, reels show the song they use, in orange if Instagram marks it as trending. When you save a reel, Pinpick keeps its sound: press the note button in the bar, or right-click the toolbar icon → **Sounds from Instagram**. From there you can open the sound on Instagram, copy its link, or save the list as a spreadsheet. **Use audio** is in Instagram's phone app.
+
 ## Where picks go
 
 By default: `Downloads/Pinterest Pins/<search> <date>/01 <pin title>.jpg`
@@ -79,7 +93,7 @@ Idea pins with several pages save their cover only.
 
 ## Privacy
 
-Pinpick has no server, account or analytics. It talks only to the sites you use it on (Pinterest, and X if you switch it on) and their image and video servers, using the tab you already have open. On X it only reads posts your tab has already loaded, and never likes, reposts, follows or posts. It never sees your password. Settings, picks and a log of the last 30 events stay in your browser.
+Pinpick has no server, account or analytics. It talks only to the sites you use it on (Pinterest, and X and Instagram if you switch them on) and their image and video servers, using the tab you already have open. On X and Instagram it reads posts your tab has already loaded, and never likes, shares, follows or posts. When Instagram has only loaded a cover, Pinpick reads that post's public page without your login. It never sees your password. Settings, picks, sounds and a log of the last 30 events stay in your browser.
 
 ## Development
 
@@ -88,13 +102,15 @@ There's no build step and there are no dependencies. Clone the repo and choose t
 | File | What it does |
 | --- | --- |
 | `content.js` | Select mode, the bar and its menus |
-| `sites/pinterest.js`, `sites/x.js` | How to find picks on each site and what to know about them |
-| `sites/pinterest-page.js`, `sites/x-page.js` | Read titles and video addresses from the site's own page data |
+| `sites/pinterest.js`, `sites/x.js`, `sites/instagram.js` | How to find picks on each site and what to know about them |
+| `sites/pinterest-page.js`, `sites/x-page.js`, `sites/instagram-page.js` | Read titles and video addresses from the site's own page data |
+| `sites/instagram-post.js` | Reads one Instagram post: its files and its sound |
+| `sounds.html`, `sounds.js` | The list of saved sounds |
 | `sites/pinterest-boards.js` | Lists, makes and saves to Pinterest boards |
 | `background.js` | Finds the best file for each pick, downloads it, opens settings |
 | `offscreen.js`, `mux.js` | Joins video and sound |
 | `folder.js` | Saves into a folder you chose, and reads the names and numbers already there |
-| `names.js` | File names, with separate rules for Pinterest and X |
+| `names.js` | File names, with separate rules for Pinterest, and for X and Instagram |
 | `options.html`, `options.js` | The settings page |
 
 To try a change in your own browsers, keep the folders they load separate from this repo, list them in `install-folders.txt` (one per line), and run `scripts/install.sh`.
