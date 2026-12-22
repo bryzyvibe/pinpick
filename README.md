@@ -16,7 +16,15 @@ Works in Chrome, Dia, Cra, Arc, Brave, Edge and other Chromium browsers. Not Saf
 4. Click **Load unpacked** and choose the `pinpick` folder.
 5. Open Pinterest. There's a **Select** button at the bottom of the page.
 
-**Update:** replace the files in your `pinpick` folder with the new ones. Pinpick notices within about 30 seconds and reloads itself.
+## Update
+
+Already have Pinpick? Your settings, picks and saved files stay as they are.
+
+1. Download `Pinpick-<version>.zip` from the [latest release](https://github.com/bryzyvibe/pinpick/releases/latest) and unzip it.
+2. Copy everything inside the new `pinpick` folder into the one you already use, and replace the old files. Keep that folder where it is, with the same name.
+3. Pinpick notices within about 30 seconds and reloads itself. If it doesn't, press the reload arrow on Pinpick's card at `chrome://extensions`.
+
+The version number is on that card, and what's new is in the [changelog](CHANGELOG.md).
 
 ## Use
 
@@ -39,7 +47,7 @@ X is off until you turn it on: right-click the toolbar icon → **Settings…** 
 - A pick is one photo, video or GIF, so you can take a single photo from a post with four.
 - It works on your home feed, searches, profiles, Media tabs and single posts.
 - **Select all** leaves ads out.
-- Picks go to `Downloads/X Posts/<search or @profile> <date>/01 @handle – First words of the post.mp4`. Collections can hold picks from both sites.
+- Picks go to `Downloads/X Posts/<search or @profile> <date>/01 @handle – First line of the post.mp4`. Collections can hold picks from both sites.
 - Photos are saved in their original size, and videos in the best quality X has, up to 4K. X stores GIFs as short MP4s, so that's what you get.
 - Live broadcasts can't be picked.
 
@@ -47,11 +55,13 @@ X is off until you turn it on: right-click the toolbar icon → **Settings…** 
 
 By default: `Downloads/Pinterest Pins/<search> <date>/01 <pin title>.jpg`
 
+Numbers carry on from what's already in the folder: after 09 comes 10. Pinterest picks are named after the pin's title or description, and X picks after who posted them and the first line or sentence of the post.
+
 Click the folder button in the bar to change it on the spot:
 
 - **Sort by** search and day, search, day, or no folders.
-- **Collect into** one named folder, whatever you search for, like an offline board. New picks carry on its numbering.
-- **Location:** Downloads, or any folder you choose. Browsers don't tell extensions where a chosen folder is, so **Show in Finder** only works with Downloads. After a restart, the browser may ask you to allow the chosen folder again; until you do, picks go to Downloads.
+- **Collect into** one named folder, whatever you search for, like an offline board. If you've chosen a folder, the list also shows the folders already in it.
+- **Location:** Downloads, or any folder you choose. Browsers don't tell extensions where a chosen folder is, so **Show in Finder** only works with Downloads. If you choose the folder Pinpick already uses in Downloads, it spots that after your next save there and shows one location. After a restart, the browser may ask you to allow the chosen folder again; until you do, picks go to Downloads.
 
 Everything else, like renaming the *Pinterest Pins* folder, is under **All settings**, or right-click the toolbar icon → **Settings…**
 
@@ -83,7 +93,8 @@ There's no build step and there are no dependencies. Clone the repo and choose t
 | `sites/pinterest-boards.js` | Lists, makes and saves to Pinterest boards |
 | `background.js` | Finds the best file for each pick, downloads it, opens settings |
 | `offscreen.js`, `mux.js` | Joins video and sound |
-| `folder.js` | Saves into a folder you chose |
+| `folder.js` | Saves into a folder you chose, and reads the names and numbers already there |
+| `names.js` | File names, with separate rules for Pinterest and X |
 | `options.html`, `options.js` | The settings page |
 
 To try a change in your own browsers, keep the folders they load separate from this repo, list them in `install-folders.txt` (one per line), and run `scripts/install.sh`.
