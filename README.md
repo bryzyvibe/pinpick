@@ -74,6 +74,8 @@ There's no build step and there are no dependencies. Clone the repo and choose t
 | `folder.js` | Saves into a folder you chose |
 | `options.html`, `options.js` | The settings page |
 
+To try a change in your own browsers, keep the folders they load separate from this repo, list them in `install-folders.txt` (one per line), and run `scripts/install.sh`.
+
 To release: raise `version` in `manifest.json`, add it to `CHANGELOG.md`, and run `scripts/package.sh`. It checks the code and writes `dist/Pinpick-<version>.zip`.
 
 ## License
