@@ -1,16 +1,16 @@
 // Pinpick service worker: toggles select mode, finds the best media for each pick and saves it
-// to Downloads/Pinterest Pins/<search> <date>/, or a collection folder (folder name and layout are settings).
+// to Downloads/Pinterest Pins/<search> <date>/ (X Posts for X), or a collection folder (folder name and layout are settings).
 
 // Where files go, inside the browser's download folder. Changed on the settings page (options.html).
-const DEFAULT_SETTINGS = { root: 'Pinterest Pins', layout: 'search-date' };
+const DEFAULT_SETTINGS = { root: 'Pinterest Pins', rootX: 'X Posts', layout: 'search-date' };
 async function getSettings() {
   const { pinpickSettings } = await chrome.storage.local.get('pinpickSettings');
   return { ...DEFAULT_SETTINGS, ...(pinpickSettings || {}) };
 }
 // "Inspiration/Pinterest" is allowed: each part is cleaned on its own.
-function rootPath(root) {
+function rootPath(root, fallback = DEFAULT_SETTINGS.root) {
   const parts = String(root || '').split('/').filter((p) => p.replace(/[.\s]/g, '')).map((p) => sanitize(p, 60));
-  return parts.length ? parts.join('/') : DEFAULT_SETTINGS.root;
+  return parts.length ? parts.join('/') : fallback;
 }
 function subfolderFor(item, layout, collection) {
   // A collection: every pick, from any search, goes into one folder the user named.
@@ -22,16 +22,34 @@ function subfolderFor(item, layout, collection) {
   if (layout === 'none') return '';
   return item.folder || `${topic} ${day}`;
 }
-const PINTEREST = /^https?:\/\/([a-z0-9-]+\.)*pinterest\.[a-z.]+\//i;
+// The sites Pinpick works on. Pinterest is always on (manifest.json). The others are switched on in
+// settings, which asks the browser for access to that site.
+const SITES = {
+  pinterest: {
+    match: /^https?:\/\/([a-z0-9-]+\.)*pinterest\.[a-z.]+\//i,
+    page: 'sites/pinterest-page.js',
+    files: ['sites/pinterest-boards.js', 'sites/pinterest.js', 'content.js'],
+  },
+  x: {
+    match: /^https:\/\/x\.com\//i,
+    page: 'sites/x-page.js',
+    files: ['sites/x.js', 'content.js'],
+    pages: ['https://x.com/*'],
+    access: ['https://x.com/*', 'https://*.twimg.com/*'], // the site, and where its photos and videos are
+  },
+};
+const siteOf = (url) => Object.values(SITES).find((s) => s.match.test(url || ''));
 const CONCURRENCY = 4;
 
 // ============================================================================
 // Toggle select mode
 // ============================================================================
 
-async function injectInto(tabId) {
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['sites/pinterest-page.js'], world: 'MAIN' }).catch(() => {});
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['sites/pinterest-boards.js', 'sites/pinterest.js', 'content.js'] });
+async function injectInto(tab) {
+  const site = siteOf(tab.url);
+  const target = { tabId: tab.id };
+  await chrome.scripting.executeScript({ target, files: [site.page], world: 'MAIN' }).catch(() => {});
+  await chrome.scripting.executeScript({ target, files: site.files });
 }
 
 async function toggle(tab) {
@@ -42,9 +60,9 @@ async function toggle(tab) {
   } catch (_) {
     // No (live) content script yet, e.g. the tab was open before install or an update.
   }
-  if (tab.url && PINTEREST.test(tab.url)) {
+  if (siteOf(tab.url)) {
     try {
-      await injectInto(tab.id);
+      await injectInto(tab);
       await chrome.tabs.sendMessage(tab.id, { type: 'pinpick:toggle' });
     } catch (err) {
       console.warn('Pinpick: could not start on this tab', err);
@@ -55,6 +73,47 @@ async function toggle(tab) {
 }
 
 chrome.action.onClicked.addListener(toggle);
+
+// Run on exactly the optional sites the browser gives access to. Browsers forget these scripts when
+// an extension updates, so this also runs at every start.
+let syncing = Promise.resolve();
+function syncSites() {
+  syncing = syncing.then(async () => {
+    const have = new Set((await chrome.scripting.getRegisteredContentScripts()).map((s) => s.id));
+    for (const [id, site] of Object.entries(SITES)) {
+      if (!site.access) continue;
+      const allowed = await chrome.permissions.contains({ origins: site.access });
+      const ids = [`${id}-page`, `${id}-content`];
+      const there = ids.filter((x) => have.has(x));
+      if (allowed && there.length === ids.length) continue;
+      if (there.length) await chrome.scripting.unregisterContentScripts({ ids: there });
+      if (!allowed) continue;
+      const common = { matches: site.pages, runAt: 'document_idle', persistAcrossSessions: true };
+      await chrome.scripting.registerContentScripts([
+        { ...common, id: ids[0], js: [site.page], world: 'MAIN' },
+        { ...common, id: ids[1], js: site.files },
+      ]);
+    }
+  }).catch((err) => note('sites', `couldn't switch: ${err && err.message}`));
+  return syncing;
+}
+syncSites();
+
+chrome.permissions.onAdded.addListener(async () => {
+  await syncSites();
+  // Start in tabs that are already open, so nothing needs a reload.
+  for (const tab of await chrome.tabs.query({})) {
+    const site = siteOf(tab.url);
+    if (site && site.access) injectInto(tab).catch(() => {});
+  }
+});
+chrome.permissions.onRemoved.addListener(async () => {
+  await syncSites();
+  for (const [id, site] of Object.entries(SITES)) {
+    if (!site.access || (await chrome.permissions.contains({ origins: site.access }))) continue;
+    for (const tab of await chrome.tabs.query({})) chrome.tabs.sendMessage(tab.id, { type: 'pinpick:site-off', site: id }).catch(() => {});
+  }
+});
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== 'toggle-select') return;
@@ -79,7 +138,7 @@ chrome.runtime.onStartup.addListener(updateBadge);
 
 // ============================================================================
 // Self-update for an unpacked install: when the files in the extension folder change
-// (new version number in manifest.json), reload and re-attach to open Pinterest tabs.
+// (new version number in manifest.json), reload and re-attach to open tabs.
 // ============================================================================
 
 const RUNNING_VERSION = chrome.runtime.getManifest().version;
@@ -108,15 +167,15 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   // Learn again whether this browser keeps folders: Cra dropped them until 1.0.3.
   if (reason === 'update') chrome.storage.local.remove('pinpickFlat').catch(() => {});
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'pinpick-folder', title: 'Open your Pinterest Pins folder', contexts: ['action'] });
+    chrome.contextMenus.create({ id: 'pinpick-folder', title: 'Open your picks folder', contexts: ['action'] });
     chrome.contextMenus.create({ id: 'pinpick-settings', title: 'Settings…', contexts: ['action'] });
   });
   // New users start on the settings page, which shows where files will go.
   if (reason === 'install') openSettings();
-  // Re-attach to Pinterest tabs that were already open, so nothing needs a manual reload.
+  // Re-attach to tabs that were already open, so nothing needs a manual reload.
   const tabs = await chrome.tabs.query({});
   for (const tab of tabs) {
-    if (tab.url && PINTEREST.test(tab.url)) injectInto(tab.id).catch(() => {});
+    if (siteOf(tab.url)) injectInto(tab).catch(() => {});
   }
 });
 
@@ -263,6 +322,7 @@ function sanitize(name, max = 80) {
       .replace(/\s+/g, ' ')
       .replace(/^[.\s]+|[.\s]+$/g, '')
       .slice(0, max)
+      .replace(/[\uD800-\uDBFF]$/, '') // half an emoji
       .trim() || 'Pins'
   );
 }
@@ -286,7 +346,8 @@ async function getText(url, opts) {
 }
 
 function extOf(url) {
-  const m = url.split(/[?#]/)[0].match(/\.([a-z0-9]+)$/i);
+  // X puts the format in the address instead: /media/<key>?format=png&name=orig
+  const m = url.split(/[?#]/)[0].match(/\.([a-z0-9]+)$/i) || url.match(/[?&]format=(\w+)/i);
   const ext = m ? m[1].toLowerCase() : 'jpg';
   if (ext === 'cmfv') return 'mp4';
   return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'mp4', 'mov', 'webm'].includes(ext) ? ext : 'jpg';
@@ -299,6 +360,8 @@ function extOf(url) {
 const SIZE_RE = /^(https?:\/\/i\.pinimg\.com\/)(\d+x\d*(?:_RS)?|originals)\/(.+)$/i;
 
 function imageCandidates(src) {
+  // X: the original upload, then the largest sizes it makes.
+  if (/^https:\/\/pbs\.twimg\.com\/.*[?&]name=orig$/.test(src)) return ['orig', '4096x4096', 'large'].map((n) => src.replace(/orig$/, n));
   const m = src.match(SIZE_RE);
   if (!m) return [src];
   const [, base, , rest] = m;
@@ -419,7 +482,7 @@ function resolveVideo(item, opts = {}) {
 }
 
 async function findVideo(item, path, opts) {
-  // Pinterest's own link is a ready-made MP4: use it as is.
+  // The site's own link is a ready-made MP4: use it as is (always so on X).
   if (item.videoUrl && /\.mp4(\?|$)/i.test(item.videoUrl) && (await headOk(item.videoUrl))) {
     return { url: item.videoUrl, kind: 'video' };
   }
@@ -457,7 +520,7 @@ function ensureOffscreen() {
       .createDocument({
         url: 'offscreen.html',
         reasons: ['BLOBS'],
-        justification: 'Merge the video and audio of a Pinterest video into one MP4, and save picks into the folder chosen in settings.',
+        justification: 'Merge the video and audio of a video into one MP4, and save picks into the folder chosen in settings.',
       })
       .catch((err) => {
         if (!/single offscreen/i.test(String(err && err.message))) {
@@ -535,7 +598,7 @@ function waitForDownload(id, timeoutMs = 10 * 60 * 1000) {
 }
 
 // Show a saved file in Finder: the given download, else the newest Pinpick file (so the
-// folder button opens the most recent Pinterest Pins folder), else the download folder.
+// folder button opens the folder you saved to last), else the download folder.
 async function reveal(id, { again = false } = {}) {
   let target = null;
   if (id != null) [target] = await chrome.downloads.search({ id });
@@ -553,10 +616,10 @@ async function reveal(id, { again = false } = {}) {
 }
 
 async function latestPinpickFile() {
-  const { root } = await getSettings();
-  const escaped = rootPath(root).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const { root, rootX } = await getSettings();
+  const escaped = [rootPath(root), rootPath(rootX, DEFAULT_SETTINGS.rootX)].map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const [latest] = await chrome.downloads.search({
-    filenameRegex: `[/\\\\]${escaped}[/\\\\]`,
+    filenameRegex: `[/\\\\](?:${escaped})[/\\\\]`,
     state: 'complete',
     exists: true,
     orderBy: ['-endTime'],
@@ -595,7 +658,7 @@ async function resolveMedia(item) {
   const isGif = /\.gif(\?|$)/i.test(item.src || '');
   if (item.isVideo && !isGif) {
     const video = await resolveVideo(item);
-    if (video) return video;
+    if (video) return item.isGif ? { ...video, kind: 'gif' } : video; // X stores GIFs as short MP4s
     return { url: await resolveImage(item.src || item.poster), kind: 'still' };
   }
   const url = await resolveImage(item.src || item.poster);
@@ -696,18 +759,20 @@ async function saveBatch({ items }, tabId) {
 
   // Number files per folder, in pick order.
   const counters = {};
-  const { root, layout, collection } = await getSettings();
+  const { root, rootX, layout, collection } = await getSettings();
   const { pinpickFlat: flat = false } = await chrome.storage.local.get('pinpickFlat');
   // A folder chosen in settings takes the place of Downloads/Pinterest Pins.
   const folder = await folderStatus();
   const useFolder = folder.has && folder.permission === 'granted';
-  const base = rootPath(root);
   const queue = items.map((item) => {
+    // X picks get their own folder, except in a collection, which holds picks from every site.
+    const ownFolder = item.site === 'x' && layout !== 'collection' ? rootPath(rootX, DEFAULT_SETTINGS.rootX) : '';
+    const base = ownFolder || rootPath(root);
     const raw = subfolderFor(item, layout, collection);
     const sub = raw ? sanitize(raw) : '';
     const dir = sub ? `${base}/${sub}` : base;
     counters[dir] = (counters[dir] || 0) + 1;
-    return { ...item, dir, n: counters[dir], flat, label: sub || base.split('/').pop(), useFolder, parts: sub ? [sub] : [] };
+    return { ...item, dir, n: counters[dir], flat, label: sub || base.split('/').pop(), useFolder, parts: [...ownFolder.split('/').filter(Boolean), ...(sub ? [sub] : [])] };
   });
   const width = Math.max(2, String(Math.max(...Object.values(counters))).length);
   queue.forEach((q) => (q.width = width));

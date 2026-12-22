@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Pinpick — Select & Save from Pinterest",
   "short_name": "Pinpick",
-  "version": "1.10.0",
-  "description": "Tap to select pins on any Pinterest board, search or feed, then save them all to your Downloads in full resolution.",
+  "version": "1.11.0",
+  "description": "Tap to select pins on any Pinterest board, search or feed, then save them all to your Downloads in full resolution. Works on X too, if you switch it on.",
   "permissions": [
     "downloads",
     "downloads.ui",
@@ -33,6 +33,10 @@
     "*://*.pinterest.se/*",
     "*://*.pinterest.dk/*",
     "*://*.pinimg.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://x.com/*",
+    "https://*.twimg.com/*"
   ],
   "options_ui": {
     "page": "options.html",

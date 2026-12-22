@@ -35,7 +35,7 @@
   let drag = null; // { value, last }
   let lastPointer = null;
   let flashTimer = null;
-  let passThrough = false; // lets our own programmatic "open pin" clicks reach Pinterest
+  let passThrough = false; // lets our own programmatic "open pin" clicks reach the site
 
   // ---------------------------------------------------------------------------
   // Styles that live in the page (check marks and the open button on tiles)
@@ -164,7 +164,7 @@
         mark.innerHTML = CHECK_SVG;
         const open = document.createElement('div');
         open.className = 'pinpick-open';
-        open.title = 'Open this pin (picks are kept)';
+        open.title = `Open this ${S.item} (picks are kept)`;
         open.innerHTML = `${OPEN_SVG}<span>Open</span>`;
         box.append(veil, mark, open);
       }
@@ -197,11 +197,11 @@
     }, 120);
   }
 
-  // Pinterest keeps adding, recycling and swapping media (image -> video) as you scroll.
+  // Sites keep adding, recycling and swapping media (image -> video) as you scroll.
   new MutationObserver(scheduleScan).observe(document.documentElement, { childList: true, subtree: true });
 
   // ---------------------------------------------------------------------------
-  // The tray (persisted, shared by all Pinterest tabs)
+  // The tray (persisted, shared by all tabs and sites)
   // ---------------------------------------------------------------------------
   let saveTimer = null;
   function persist() {
@@ -268,7 +268,8 @@
 
   function selectAllLoaded() {
     scan();
-    const tiles = [...document.querySelectorAll(`[${ID_ATTR}]`)];
+    let tiles = [...document.querySelectorAll(`[${ID_ATTR}]`)];
+    tiles = tiles.filter((t) => !(S.skipInAll && S.skipInAll(t)));
     const allSelected = tiles.length && tiles.every((t) => state.tray.has(t.getAttribute(ID_ATTR)));
     tiles.forEach((t) => setSelected(t, !allSelected, { quiet: true }));
     persist();
@@ -315,7 +316,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Hover preview: in select mode the overlay keeps Pinterest from seeing the mouse,
+  // Hover preview: in select mode the overlay keeps the site from seeing the mouse,
   // so Pinpick plays the hovered video itself (muted, looping, same file it would download).
   // ---------------------------------------------------------------------------
   const previewCache = new Map(); // tile id -> URL known to play | null (nothing playable)
@@ -504,7 +505,7 @@
     requestAnimationFrame(autoScroll);
   }
 
-  // Swallow Pinterest's own handling on pins while selecting (no opening pins, no Save menus).
+  // Swallow the site's own handling on tiles while selecting (no opening pins, no Save menus).
   ['click', 'mousedown', 'mouseup', 'dblclick', 'auxclick', 'touchstart', 'touchend'].forEach((type) => {
     window.addEventListener(
       type,
@@ -547,7 +548,7 @@
   );
 
   // ---------------------------------------------------------------------------
-  // Floating toolbar (shadow DOM so Pinterest's CSS can't touch it)
+  // Floating toolbar (shadow DOM so the site's CSS can't touch it)
   // ---------------------------------------------------------------------------
   const host = document.createElement('div');
   host.id = 'pinpick-root';
@@ -707,21 +708,21 @@
       <div class="hint">Tap to pick · drag across to pick many · ⌘-click or “Open” to go deeper · Esc to exit</div>
       <div class="bar" role="toolbar" aria-label="Pinpick">
         <div class="fill"></div>
-        <button data-act="start" title="Select pins (⌥⇧S)">
+        <button data-act="start" title="Select ${S.items} (⌥⇧S)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.7 2.7L16.2 9.5"/></svg>
           <span>Select</span>
         </button>
         <button data-act="done">Done</button>
         <div class="sep" data-part="sep1"></div>
-        <div class="count" aria-live="polite">Select pins</div>
+        <div class="count" aria-live="polite">Select ${S.items}</div>
         <div class="sep" data-part="sep2"></div>
         <button data-act="addpin" title="Add the pin on this page">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           <span>Add this pin</span>
         </button>
-        <button data-act="all" title="Select every loaded pin (⌘A)">Select all</button>
+        <button data-act="all" title="Select everything loaded so far (⌘A)">Select all</button>
         <button data-act="clear" title="Empty your picks">Clear</button>
-        <button data-act="folder" class="icon" title="Open your Pinterest Pins folder" aria-label="Open your Pinterest Pins folder">
+        <button data-act="folder" class="icon" title="Open your picks folder" aria-label="Open your picks folder">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
         </button>
         <button data-act="reveal" class="reveal" hidden title="Show the files in Finder">
@@ -878,7 +879,7 @@
     runAct(b.dataset.act, 'click');
   });
 
-  // Keep the toolbar attached if Pinterest re-renders <body>; track page changes (Pinterest is a single-page app).
+  // Keep the toolbar attached if the site re-renders <body>; track page changes (these are single-page apps).
   let lastHref = '';
   const ticker = setInterval(() => {
     if (!host.isConnected) (document.body || document.documentElement).appendChild(host);
@@ -893,6 +894,7 @@
   // Retire this copy if a newer version of Pinpick takes over the tab.
   document.addEventListener('pinpick:shutdown', () => {
     state.active = false;
+    document.documentElement.classList.remove('pinpick-on');
     drag = null;
     stopPreview();
     clearInterval(ticker);
@@ -942,7 +944,7 @@
     btn.done.style.opacity = state.busy ? '.35' : '';
     if (!state.busy) dlLabel.textContent = n > 1 ? `Download ${n}` : 'Download';
     if (!state.busy && !flashTimer) {
-      setStatus(n ? `<b>${n}</b>${on ? 'selected' : 'picked'}` : 'Select pins');
+      setStatus(n ? `<b>${n}</b>${on ? 'selected' : 'picked'}` : `Select ${S.items}`);
     }
   }
 
@@ -1251,7 +1253,7 @@
   // ---------------------------------------------------------------------------
   // Where picks go: a folder per search (the usual), or a collection the user named.
   // ---------------------------------------------------------------------------
-  let destPrefs = { layout: 'search-date', collection: '', collections: [], prevLayout: '', root: 'Pinterest Pins', place: '' };
+  let destPrefs = { layout: 'search-date', collection: '', collections: [], prevLayout: '', root: 'Pinterest Pins', rootX: 'X Posts', place: '' };
   const cpop = $('.cpop');
   const cFind = $('.cfind');
   const cList = $('.clist');
@@ -1282,13 +1284,17 @@
       collections: Array.isArray(st.collections) ? st.collections : [],
       prevLayout: st.prevLayout || '',
       root: st.root || 'Pinterest Pins',
+      rootX: st.rootX || 'X Posts',
       place: st.place || '',
     };
   }
+  // X picks get their own folder. Collections hold picks from every site, so they stay in the main one.
+  const siteRoot = () => (S.id === 'x' && !isCollection() ? destPrefs.rootX : destPrefs.root);
+  const siteFolder = () => String(siteRoot()).split('/').filter(Boolean);
   function destLabel() {
     if (isCollection()) return collectionName();
     if (destPrefs.layout === 'date') return today();
-    if (destPrefs.layout === 'none') return usesChosen() ? chosenFolder.name : String(destPrefs.root).split('/').pop() || 'Pinterest Pins';
+    if (destPrefs.layout === 'none') return usesChosen() && S.id !== 'x' ? chosenFolder.name : siteFolder().pop() || 'Pinterest Pins';
     return currentTopic();
   }
   function paintDest() {
@@ -1336,7 +1342,7 @@
     // The exact folder the next download goes to.
     const layout = destPrefs.layout;
     const folder = { collection: collectionName(), 'search-date': `${currentTopic()} ${today()}`, search: currentTopic(), date: today(), none: '' }[layout];
-    const base = usesChosen() ? [chosenFolder.name] : ['Downloads', ...String(destPrefs.root).split('/').filter(Boolean)];
+    const base = usesChosen() ? [chosenFolder.name, ...(S.id === 'x' && !isCollection() ? siteFolder() : [])] : ['Downloads', ...siteFolder()];
     const parts = folder ? [...base, folder] : base;
     cPath.innerHTML = parts.map((x, i) => (i === parts.length - 1 ? `<b>${escHtml(x)}</b>` : escHtml(x))).join(' › ');
 
@@ -1423,7 +1429,7 @@
   });
   ['keydown', 'keyup', 'keypress'].forEach((type) =>
     cpop.addEventListener(type, (e) => {
-      e.stopPropagation(); // keep Pinterest's shortcuts out of the name box
+      e.stopPropagation(); // keep the site's shortcuts out of the name box
       if (type !== 'keydown') return;
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -1644,6 +1650,7 @@
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg) return;
     if (msg.type === 'pinpick:toggle') setActive(!state.active);
+    else if (msg.type === 'pinpick:site-off' && msg.site === S.id) document.dispatchEvent(new CustomEvent('pinpick:shutdown'));
     else if (msg.type === 'pinpick:progress' && state.busy) setProgress(msg.done, msg.total);
   });
 

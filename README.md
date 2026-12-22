@@ -2,7 +2,7 @@
 
 # Pinpick
 
-Select pins on Pinterest like photos on an iPhone, then save them all at once in full quality: photos, GIFs and videos with sound.
+Select pins on Pinterest like photos on an iPhone, then save them all at once in full quality: photos, GIFs and videos with sound. Works on X too, if you switch it on.
 
 Works in Chrome, Dia, Cra, Arc, Brave, Edge and other Chromium browsers. Not Safari or Firefox.
 
@@ -30,7 +30,18 @@ Works in Chrome, Dia, Cra, Arc, Brave, Edge and other Chromium browsers. Not Saf
 | Save | **Download** or <kbd>Return</kbd> |
 | Stop selecting | **Done** or <kbd>Esc</kbd> |
 
-Picks are kept while you scroll, search, open pins, reload or switch Pinterest tabs, until you download or clear them.
+Picks are kept while you scroll, search, open pins, reload or switch tabs, until you download or clear them.
+
+## Use it on X
+
+X is off until you turn it on: right-click the toolbar icon → **Settings…** → **Sites** → **X**, and allow it when your browser asks.
+
+- A pick is one photo, video or GIF, so you can take a single photo from a post with four.
+- It works on your home feed, searches, profiles, Media tabs and single posts.
+- **Select all** leaves ads out.
+- Picks go to `Downloads/X Posts/<search or @profile> <date>/01 @handle – First words of the post.mp4`. Collections can hold picks from both sites.
+- Photos are saved in their original size, and videos in the best quality X has, up to 4K. X stores GIFs as short MP4s, so that's what you get.
+- Live broadcasts can't be picked.
 
 ## Where picks go
 
@@ -58,7 +69,7 @@ Idea pins with several pages save their cover only.
 
 ## Privacy
 
-Pinpick has no server, account or analytics. It talks only to Pinterest and Pinterest's image and video servers, using the Pinterest tab you already have open. It never sees your password. Settings, picks and a log of the last 30 events stay in your browser.
+Pinpick has no server, account or analytics. It talks only to the sites you use it on (Pinterest, and X if you switch it on) and their image and video servers, using the tab you already have open. On X it only reads posts your tab has already loaded, and never likes, reposts, follows or posts. It never sees your password. Settings, picks and a log of the last 30 events stay in your browser.
 
 ## Development
 
@@ -67,8 +78,9 @@ There's no build step and there are no dependencies. Clone the repo and choose t
 | File | What it does |
 | --- | --- |
 | `content.js` | Select mode, the bar and its menus |
-| `page-probe.js` | Reads titles and video addresses from Pinterest's own page data |
-| `boards.js` | Lists, makes and saves to Pinterest boards |
+| `sites/pinterest.js`, `sites/x.js` | How to find picks on each site and what to know about them |
+| `sites/pinterest-page.js`, `sites/x-page.js` | Read titles and video addresses from the site's own page data |
+| `sites/pinterest-boards.js` | Lists, makes and saves to Pinterest boards |
 | `background.js` | Finds the best file for each pick, downloads it, opens settings |
 | `offscreen.js`, `mux.js` | Joins video and sound |
 | `folder.js` | Saves into a folder you chose |
@@ -80,8 +92,8 @@ To release: raise `version` in `manifest.json`, add it to `CHANGELOG.md`, and ru
 
 ## License
 
-[MIT](LICENSE). It covers Pinpick's code, not the pins you save with it.
+[MIT](LICENSE). It covers Pinpick's code, not the pins and posts you save with it.
 
 ---
 
-Not affiliated with or endorsed by Pinterest. Saved pins belong to the people who made them, so check their terms before reusing them.
+Not affiliated with or endorsed by Pinterest or X. Saved pins and posts belong to the people who made them, so check their terms before reusing them.

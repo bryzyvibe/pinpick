@@ -1,5 +1,5 @@
 // Pinpick settings page: folder name and subfolder layout, stored in chrome.storage.local.
-const DEFAULTS = { root: 'Pinterest Pins', layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false };
+const DEFAULTS = { root: 'Pinterest Pins', rootX: 'X Posts', layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false };
 const $ = (id) => document.getElementById(id);
 const rootInput = $('root');
 const preview = $('preview');
@@ -24,9 +24,9 @@ function clean(name) {
       .trim() || 'Pins'
   );
 }
-function rootPath(root) {
+function rootPath(root, fallback = DEFAULTS.root) {
   const parts = String(root || '').split('/').filter((p) => p.replace(/[.\s]/g, '')).map(clean);
-  return parts.length ? parts.join('/') : DEFAULTS.root;
+  return parts.length ? parts.join('/') : fallback;
 }
 function collectionName() {
   const name = String(settings.collection || '').trim();
@@ -77,6 +77,46 @@ function render() {
   $('boardSecret').checked = settings.boardSecret !== false;
   $('boardAuto').checked = settings.boardAuto === true;
 }
+
+// The X switch is the browser's own permission for x.com, so it's always true to what Pinpick can do.
+const X_ACCESS = { origins: ['https://x.com/*', 'https://*.twimg.com/*'] };
+async function refreshSites() {
+  const on = await chrome.permissions.contains(X_ACCESS).catch(() => false);
+  $('siteX').checked = on;
+  $('nameCardX').hidden = !on;
+  $('noteX').textContent = chosen.has ? `Made inside “${chosen.name}”.` : 'Made in Downloads, next to your main Pinpick folder.';
+}
+function siteNote(text) {
+  $('siteNote').textContent = text;
+  $('siteNote').hidden = !text;
+}
+$('siteX').addEventListener('change', async () => {
+  const want = $('siteX').checked;
+  siteNote('');
+  try {
+    const done = await (want ? chrome.permissions.request(X_ACCESS) : chrome.permissions.remove(X_ACCESS));
+    if (want) siteNote(done ? 'X is on. Open x.com and press Select at the bottom of the page.' : "X stays off, because your browser wasn't given the OK.");
+  } catch (err) {
+    siteNote(`Your browser couldn't switch this (${(err && err.message) || err}).`);
+  }
+  refreshSites();
+});
+chrome.permissions.onAdded.addListener(refreshSites);
+chrome.permissions.onRemoved.addListener(refreshSites);
+
+const rootXInput = $('rootX');
+let typingX = null;
+rootXInput.addEventListener('input', () => {
+  settings.rootX = rootXInput.value;
+  clearTimeout(typingX);
+  typingX = setTimeout(save, 400);
+});
+function setRootX(value) {
+  rootXInput.value = settings.rootX = rootPath(value, DEFAULTS.rootX);
+  save();
+}
+rootXInput.addEventListener('blur', () => setRootX(rootXInput.value));
+$('resetX').addEventListener('click', () => setRootX(DEFAULTS.rootX));
 
 async function save() {
   await chrome.storage.local.set({ pinpickSettings: settings });
@@ -147,6 +187,7 @@ async function refreshChosen() {
   kept = await PinpickFolder.status();
   chosen = settings.place === 'downloads' ? { has: false } : kept;
   render();
+  refreshSites();
 }
 $('choose').addEventListener('click', async () => {
   if (!window.showDirectoryPicker) {
@@ -204,13 +245,14 @@ window.addEventListener('focus', refreshChosen);
   settings = { ...DEFAULTS, ...(pinpickSettings || {}) };
   flat = (await chrome.storage.local.get('pinpickFlat')).pinpickFlat === true;
   rootInput.value = settings.root;
+  rootXInput.value = settings.rootX;
   $('welcome').hidden = !/[?&]welcome/.test(location.search) && !!pinpickSettings;
   await refreshChosen();
   highlight();
   // Show the real download folder if Pinpick has saved something before.
   const res = await chrome.runtime.sendMessage({ type: 'pinpick:latest' }).catch(() => null);
   if (res && res.path) {
-    const at = res.path.lastIndexOf('/' + rootPath(settings.root).split('/')[0] + '/');
+    const at = Math.max(...[rootPath(settings.root), rootPath(settings.rootX, DEFAULTS.rootX)].map((r) => res.path.lastIndexOf(`/${r.split('/')[0]}/`)));
     if (at > 0) {
       downloadDir = res.path.slice(0, at).replace(/^\/Users\/[^/]+/, '~');
       render();
