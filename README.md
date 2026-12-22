@@ -1,4 +1,4 @@
-<img src="extension/icons/icon128.png" width="72" alt="">
+<img src="icons/icon128.png" width="72" alt="">
 
 # Pinpick
 
@@ -62,7 +62,7 @@ Pinpick has no server, account or analytics. It talks only to Pinterest and Pint
 
 ## Development
 
-There's no build step and there are no dependencies. Load the `extension` folder with **Load unpacked**.
+There's no build step and there are no dependencies. Clone the repo and choose that folder with **Load unpacked**. Pinpick reloads itself when `version` in `manifest.json` changes; for anything else, press reload on the extensions page.
 
 | File | What it does |
 | --- | --- |
@@ -74,7 +74,11 @@ There's no build step and there are no dependencies. Load the `extension` folder
 | `folder.js` | Saves into a folder you chose |
 | `options.html`, `options.js` | The settings page |
 
-To release: raise `version` in `extension/manifest.json`, add it to `CHANGELOG.md`, and run `scripts/package.sh`. It checks the code and writes `dist/Pinpick-<version>.zip`.
+To release: raise `version` in `manifest.json`, add it to `CHANGELOG.md`, and run `scripts/package.sh`. It checks the code and writes `dist/Pinpick-<version>.zip`.
+
+## License
+
+[MIT](LICENSE). It covers Pinpick's code, not the pins you save with it.
 
 ---
 
