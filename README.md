@@ -65,6 +65,12 @@ Instagram is off until you turn it on: right-click the toolbar icon → **Settin
 
 While you're selecting, reels show the song they use, in orange if Instagram marks it as trending. When you save a reel, Pinpick keeps its sound: press the note button in the bar, or right-click the toolbar icon → **Sounds from Instagram**. From there you can open the sound on Instagram, copy its link, or save the list as a spreadsheet. **Use audio** is in Instagram's phone app.
 
+There are three ways to get the audio itself:
+
+- **The part in the video**: every Instagram video you save gets an `.m4a` next to it, with the same name and length. Switch it off in Settings under the Instagram folder name.
+- **A creator's whole original sound**: open the sound from the Sounds page and press **Save sound** in Pinpick's bar. The button shows when Instagram allows that sound to be downloaded.
+- **A whole song**: Instagram's website only plays a 30-second preview of licensed songs, and Pinpick doesn't download them. The Sounds page links to the full track on Spotify, Apple Music and YouTube Music.
+
 ## Where picks go
 
 By default: `Downloads/Pinterest Pins/<search> <date>/01 <pin title>.jpg`
@@ -108,7 +114,7 @@ There's no build step and there are no dependencies. Clone the repo and choose t
 | `sounds.html`, `sounds.js` | The list of saved sounds |
 | `sites/pinterest-boards.js` | Lists, makes and saves to Pinterest boards |
 | `background.js` | Finds the best file for each pick, downloads it, opens settings |
-| `offscreen.js`, `mux.js` | Joins video and sound |
+| `offscreen.js`, `mux.js` | Joins video and sound, and copies the sound out of a video |
 | `folder.js` | Saves into a folder you chose, and reads the names and numbers already there |
 | `names.js` | File names, with separate rules for Pinterest, and for X and Instagram |
 | `options.html`, `options.js` | The settings page |

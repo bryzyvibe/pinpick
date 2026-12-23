@@ -750,6 +750,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           <span>Add this pin</span>
         </button>
+        <button data-act="savesound" hidden title="Save this whole sound as an audio file">${NOTE_SVG}<span>Save sound</span></button>
         <button data-act="all" title="Select everything loaded so far (⌘A)">Select all</button>
         <button data-act="clear" title="Empty your picks">Clear</button>
         <button data-act="folder" class="icon" title="Open your picks folder" aria-label="Open your picks folder">
@@ -817,6 +818,7 @@
     reveal: $('[data-act="reveal"]'),
     folder: $('[data-act="folder"]'),
     sounds: $('[data-act="sounds"]'),
+    savesound: $('[data-act="savesound"]'),
     download: $('[data-act="download"]'),
     board: $('[data-act="board"]'),
     dest: $('[data-act="dest"]'),
@@ -865,6 +867,7 @@
       chrome.runtime.sendMessage({ type: 'pinpick:settings' }).catch(() => {});
     }
     else if (act === 'sounds') chrome.runtime.sendMessage({ type: 'pinpick:sounds' }).catch(() => {});
+    else if (act === 'savesound') saveSound();
     else if (act === 'download') download();
     else if (act === 'board') (popOpen() ? closePop() : openPop());
     else if (act === 'dest') (cpopOpen() ? closeCPop() : openCPop());
@@ -921,7 +924,7 @@
       currentTopic(); // remember the search/board this tab is in
       render();
       if (state.active) scheduleScan();
-    }
+    } else if (S.pageSound && btn.savesound.hidden && !state.busy && S.pageSound()) render(); // the sound's page has loaded
   }, 500);
 
   // Retire this copy if a newer version of Pinpick takes over the tab.
@@ -956,6 +959,9 @@
     btn.addpin.hidden = !pinPage || state.busy;
     btn.dest.hidden = !showTray;
     btn.sounds.hidden = !S.soundOf || !showTray;
+    const whole = !state.busy && S.pageSound && S.pageSound();
+    btn.savesound.hidden = !whole;
+    if (whole) btn.savesound.querySelector('span').textContent = `Save sound${whole.seconds ? ` · ${Math.floor(whole.seconds / 60)}:${String(whole.seconds % 60).padStart(2, '0')}` : ''}`;
     btn.dest.disabled = state.busy;
     if (showTray) paintDest();
     else closeCPop();
@@ -1581,8 +1587,14 @@
     await Promise.all([worker(), worker(), worker()]);
   }
 
-  async function download() {
-    const items = [...state.tray.values()];
+  // A sound's own page: save the whole sound, without touching the picks.
+  function saveSound() {
+    const pick = S.pageSound && S.pageSound();
+    if (pick) download([{ ...pick, site: S.id, topic: 'Sounds', folder: `Sounds ${today()}`, day: today() }]);
+  }
+
+  async function download(only) {
+    const items = only || [...state.tray.values()];
     if (!items.length || state.busy) return;
     const topic = currentTopic();
     const choice = canBoards() ? choiceFor(topic) : null;

@@ -115,6 +115,37 @@
     return /^[\w.]{1,30}$/.test(first) ? `@${first}` : null;
   }
 
+  // On a creator's sound page: the whole sound as a pick of its own, or null.
+  let pageSoundFor = { id: '', pick: null };
+  function pageSound() {
+    const id = (location.pathname.match(/^\/reels\/audio\/(\d+)/) || [])[1];
+    if (!id) return null;
+    if (pageSoundFor.id === id) return pageSoundFor.pick;
+    let raw = null;
+    const onAnswer = (e) => {
+      try {
+        raw = JSON.parse(e.detail);
+      } catch (_) {}
+    };
+    document.addEventListener('pinpick:ig-sound', onAnswer, { once: true });
+    document.dispatchEvent(new CustomEvent('pinpick:ig-ask-sound'));
+    document.removeEventListener('pinpick:ig-sound', onAnswer);
+    if (!raw || (!raw.song && String(raw.id) !== id)) return null; // still loading: ask again next time
+    const url = `https://www.instagram.com/reels/audio/${id}/`;
+    const pick = !/^https:/.test(raw.file || '') ? null : {
+      id: `igs-${id}`,
+      soundUrl: raw.file,
+      handle: raw.artist || '',
+      text: raw.title || 'Original audio',
+      title: raw.artist ? `@${raw.artist}` : '',
+      link: url,
+      seconds: Math.round((raw.ms || 0) / 1000),
+      sound: { id, kind: 'original', title: raw.title || 'Original audio', artist: raw.artist || '', trending: raw.trending, url },
+    };
+    pageSoundFor = { id, pick };
+    return pick;
+  }
+
   globalThis.PinpickSite = {
     id: 'instagram',
     name: 'Instagram',
@@ -143,6 +174,7 @@
     },
     // The sound a post uses, shown on it in select mode.
     soundOf: (tile) => (lookUp(mediaIn(tile)) || {}).sound || null,
+    pageSound,
     pageId: () => null,
     boards: null,
   };

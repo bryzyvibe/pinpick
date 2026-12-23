@@ -5,6 +5,7 @@
 // Protocol (DOM events, answered synchronously):
 //   sites/instagram.js fires 'pinpick:ig-ask'  on the photo or video itself
 //   this answers with        'pinpick:ig-post' on the document, with detail '{…post}' or '{"none":"comment"}'
+//   and 'pinpick:ig-ask-sound' gets 'pinpick:ig-sound', on a sound's own page
 (() => {
   if (window.__pinpickIgProbe) return;
   window.__pinpickIgProbe = 1;
@@ -77,6 +78,37 @@
     }
     return null;
   }
+
+  // On a sound's own page (/reels/audio/…): the sound its player has. Creators' original sounds play in
+  // full there, and Instagram says which may be downloaded. Songs only get a 30-second preview on the
+  // web, so for those Pinpick passes on the name and no file.
+  function pageSound() {
+    const player = document.querySelector('audio');
+    const key = player && Object.keys(player).find((k) => k.startsWith('__reactFiber'));
+    for (let f = key && player[key], up = 0; f && up < 60; f = f.return, up++) {
+      const meta = f.memoizedProps && f.memoizedProps.metadata;
+      if (!meta || typeof meta !== 'object') continue;
+      const own = !meta.music_info && meta.original_sound_info;
+      if (!own) return meta.music_info ? { song: true } : null;
+      const free = own.is_original_audio_download_eligible === true && !own.is_reuse_disabled && !own.should_mute_audio;
+      return {
+        id: own.audio_asset_id,
+        title: own.original_audio_title,
+        artist: (own.ig_artist || {}).username,
+        trending: (own.consumption_info || {}).is_trending_in_clips === true,
+        ms: own.duration_in_ms,
+        file: free ? own.progressive_download_url : null,
+      };
+    }
+    return null;
+  }
+  document.addEventListener('pinpick:ig-ask-sound', () => {
+    let sound = null;
+    try {
+      sound = pageSound();
+    } catch (_) {}
+    document.dispatchEvent(new CustomEvent('pinpick:ig-sound', { detail: JSON.stringify(sound) }));
+  });
 
   document.addEventListener('pinpick:ig-ask', (e) => {
     let post = null;

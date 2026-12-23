@@ -32,10 +32,19 @@ function row(s) {
   what.append(title, el('div', 'by', [s.kind === 'original' && s.artist ? `@${s.artist}` : s.artist, s.kind === 'original' ? 'original audio' : ''].filter(Boolean).join(' · ')));
   const [last] = s.from;
   if (last) {
-    const from = el('div', 'from', 'Used in ');
-    from.append(Object.assign(el('a', '', last.file), { href: last.link, target: '_blank', rel: 'noreferrer', title: 'Open the post on Instagram' }));
+    const whole = last.link === s.url; // saved from the sound's own page
+    const from = el('div', 'from', whole ? 'Saved in full as ' : 'Used in ');
+    from.append(Object.assign(el('a', '', last.file), { href: last.link, target: '_blank', rel: 'noreferrer', title: whole ? 'Open the sound on Instagram' : 'Open the post on Instagram' }));
     from.append(s.from.length > 1 ? ` and ${s.from.length - 1} more` : '', ` · ${day(s.savedAt)}`);
     what.append(from);
+  }
+  if (s.kind === 'song' && s.title) {
+    // Reels hold part of a song. These open a search for all of it, only when clicked.
+    const q = encodeURIComponent([s.title, s.artist].filter(Boolean).join(' '));
+    const full = el('div', 'from', 'Full song: ');
+    [['Spotify', `https://open.spotify.com/search/${q}`], ['Apple Music', `https://music.apple.com/us/search?term=${q}`], ['YouTube Music', `https://music.youtube.com/search?q=${q}`]].forEach(([name, href], i) =>
+      full.append(i ? ' · ' : '', Object.assign(el('a', '', name), { href, target: '_blank', rel: 'noreferrer', title: `Look for it on ${name}` })));
+    what.append(full);
   }
   const acts = el('div', 'acts');
   const copyBtn = el('button', '', 'Copy link');

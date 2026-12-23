@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.0
+
+- Instagram videos come with their sound as an audio file too: an `.m4a` next to the video, with the same name. You can switch this off in Settings.
+- Save a creator's original sound in full: open it from the Sounds page and press **Save sound** in Pinpick's bar. It shows when Instagram allows that sound to be downloaded.
+- Songs on the Sounds page link to the full track on Spotify, Apple Music and YouTube Music.
+
 ## 1.13.0
 
 - Pinpick works on Instagram: turn it on in Settings, under Sites. Pick posts and reels on your feed, profiles, Reels, Explore and saved posts. A carousel saves every photo and video in it.

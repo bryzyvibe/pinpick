@@ -1,5 +1,5 @@
 // Pinpick settings page: folder name and subfolder layout, stored in chrome.storage.local.
-const DEFAULTS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false };
+const DEFAULTS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', soundFiles: true, layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false };
 const $ = (id) => document.getElementById(id);
 const rootInput = $('root');
 const preview = $('preview');
@@ -76,6 +76,7 @@ function render() {
   if (document.activeElement !== $('collection')) $('collection').value = settings.collection || '';
   $('boardSecret').checked = settings.boardSecret !== false;
   $('boardAuto').checked = settings.boardAuto === true;
+  $('soundFiles').checked = settings.soundFiles !== false;
 }
 
 // Each site's switch is the browser's own permission for it, so it's always true to what Pinpick can do.
@@ -183,7 +184,7 @@ chrome.storage.onChanged.addListener((ch, area) => {
   settings = { ...DEFAULTS, ...(ch.pinpickSettings.newValue || {}) };
   refreshChosen(); // changed from Pinpick's bar
 });
-['boardSecret', 'boardAuto'].forEach((key) =>
+['boardSecret', 'boardAuto', 'soundFiles'].forEach((key) =>
   $(key).addEventListener('change', () => {
     settings[key] = $(key).checked;
     save();

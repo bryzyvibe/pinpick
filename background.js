@@ -4,7 +4,7 @@
 importScripts('names.js', 'sites/instagram-post.js'); // file names and numbers; reading Instagram posts
 
 // Where files go, inside the browser's download folder. Changed on the settings page (options.html).
-const DEFAULT_SETTINGS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', layout: 'search-date' };
+const DEFAULT_SETTINGS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', soundFiles: true, layout: 'search-date' };
 // Sites with a folder of their own. Pinterest uses the main one.
 const OWN_ROOT = { x: 'rootX', instagram: 'rootInstagram' };
 const ownRoot = (site, settings) => (OWN_ROOT[site] ? rootPath(settings[OWN_ROOT[site]], DEFAULT_SETTINGS[OWN_ROOT[site]]) : '');
@@ -816,7 +816,7 @@ async function readyInstagram(items) {
   let asked = 0;
   let missed = 0;
   for (const it of items) {
-    if (it.site !== 'instagram') {
+    if (it.site !== 'instagram' || it.soundUrl) {
       out.push(it);
       continue;
     }
@@ -898,14 +898,39 @@ async function landedInFolder(id, dir) {
   return d.filename.replace(/\\/g, '/').includes(`/${want}/`);
 }
 
+// The sound of a video, or a whole original sound, as its own M4A file next to the picks.
+async function saveSound(item, url, onBytes) {
+  const { leaf } = item;
+  await ensureOffscreen();
+  if (item.useFolder && !item.missedFolder) {
+    const res = await askWithProgress({ type: 'folder-save', soundOnly: true, parts: item.parts, name: `${leaf}.m4a`, url }, onBytes);
+    if (!res || !res.ok) throw new Error((res && res.error) || 'could not save the sound');
+    return { kind: 'sound', id: null, inFolder: null, path: res.path };
+  }
+  const res = await askWithProgress({ type: 'sound', url }, onBytes);
+  if (!res || !res.ok) throw new Error((res && res.error) || 'could not read the sound');
+  const base = item.flat ? `${item.dir}/${sanitize(`${item.label} – ${leaf}`, 120)}` : `${item.dir}/${leaf}`;
+  const id = await chrome.downloads.download({ url: res.url, filename: `${base}.m4a`, conflictAction: 'uniquify', saveAs: false });
+  blobDownloads.set(id, res.url);
+  await waitForDownload(id);
+  return { kind: 'sound', id, inFolder: await landedInFolder(id, item.dir).catch(() => null) };
+}
+
 async function saveOne(item) {
+  if (item.soundUrl) {
+    item.leaf = item.savedAs = `${String(item.n).padStart(item.width, '0')} ${PinpickNames.nameFor(item)}`;
+    const saved = await saveSound(item, item.soundUrl, item.onBytes);
+    if (saved.id != null) lastDownloadId = saved.id;
+    return saved;
+  }
   const media = await resolveMedia(item);
   // "01 Minimal Opal Logo on Black Background", or "01 ui animation" for a pin with no name at all.
   const num = String(item.n).padStart(item.width, '0');
   const named = PinpickNames.nameFor(item);
   // Without folders the search is already at the front ("ui animation 2026-12-18 – 02"), so don't repeat it.
   const leaf = named ? `${num} ${named}` : item.flat && !item.useFolder ? num : `${num} ${sanitize(item.topic || item.label, 60)}`;
-  item.savedAs = leaf;
+  item.savedAs = item.leaf = leaf;
+  if (media.kind === 'video' && item.site === 'instagram') item.videoFile = media.url;
   if (item.useFolder) {
     try {
       return await saveToFolder({ ...item, leaf }, media);
@@ -1010,7 +1035,7 @@ async function saveBatch({ items }, tabId) {
   // Number files per folder, in pick order, carrying on from what's already there.
   const counters = {};
   const settings = await getSettings();
-  const { root, layout, collection } = settings;
+  const { root, layout, collection, soundFiles } = settings;
   const { pinpickFlat: flat = false } = await chrome.storage.local.get('pinpickFlat');
   // A folder chosen in settings takes the place of Downloads/Pinterest Pins.
   const folder = await folderStatus();
@@ -1043,13 +1068,14 @@ async function saveBatch({ items }, tabId) {
   let done = 0;
   let failed = 0;
   let lastId = null;
-  const kinds = { image: 0, gif: 0, video: 0, videoSilent: 0, still: 0 };
+  const kinds = { image: 0, gif: 0, video: 0, videoSilent: 0, still: 0, sound: 0 };
   const placed = { folder: 0, flat: 0 };
   let inChosen = 0;
   let missedChosen = 0;
   let lostChosen = false;
   let chosenPath = null;
   const sounds = []; // saved picks that use a sound
+  let soundsSaved = 0; // sounds saved as files of their own
   let learned = null; // one file that landed in Pinpick's folder in Downloads
 
   // Files on their way count for the part that has arrived, so one big video doesn't sit at 0%.
@@ -1078,6 +1104,14 @@ async function saveBatch({ items }, tabId) {
       try {
         const { kind, id, inFolder, path } = await saveOne(item);
         kinds[kind]++;
+        if (kind === 'sound') soundsSaved++;
+        else if (soundFiles && item.videoFile) {
+          // The video is safe already. Some have no sound at all, so this one may come up empty.
+          await saveSound(item, item.videoFile).then(
+            () => soundsSaved++,
+            (err) => /No sound/.test(String(err)) || note('sound', `not saved for one video: ${String((err && err.message) || err).slice(0, 80)}`)
+          );
+        }
         if (item.sound) sounds.push(item);
         if (path) {
           inChosen++;
@@ -1124,7 +1158,7 @@ async function saveBatch({ items }, tabId) {
     flat: flatNow,
     flatNew: flatNow && !flat,
     ok: true,
-    sounds: soundCount,
+    sounds: Math.max(soundCount, soundsSaved),
     saved: total - failed,
     failed,
     kinds: { ...kinds, video: kinds.video + kinds.videoSilent },

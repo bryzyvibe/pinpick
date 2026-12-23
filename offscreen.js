@@ -42,12 +42,17 @@ async function merge(videoUrl, audioUrl, job) {
   return new Blob([PinpickMux.mux(video, audio)], { type: 'video/mp4' });
 }
 
+async function soundOnly(url, job) {
+  const file = new Uint8Array(await (await fetchBlob(url, meter(job)())).arrayBuffer());
+  return new Blob([PinpickMux.extractAudio(file)], { type: 'audio/x-m4a' });
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.target !== 'pinpick-offscreen') return;
 
-  if (msg.type === 'mux') {
+  if (msg.type === 'mux' || msg.type === 'sound') {
     (async () => {
-      const merged = await merge(msg.videoUrl, msg.audioUrl, msg.job);
+      const merged = msg.type === 'sound' ? await soundOnly(msg.url, msg.job) : await merge(msg.videoUrl, msg.audioUrl, msg.job);
       const url = URL.createObjectURL(merged);
       // Backstop: free memory even if the download never reports back.
       setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
@@ -74,7 +79,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // Save one pick into the chosen folder: a file's address, or a video + audio pair to merge first.
   if (msg.type === 'folder-save') {
     (async () => {
-      const blob = msg.audioUrl ? await merge(msg.url, msg.audioUrl, msg.job) : await fetchBlob(msg.url, meter(msg.job)());
+      const blob = msg.soundOnly ? await soundOnly(msg.url, msg.job) : msg.audioUrl ? await merge(msg.url, msg.audioUrl, msg.job) : await fetchBlob(msg.url, meter(msg.job)());
       const path = await PinpickFolder.write(msg.parts || [], msg.name, blob);
       return { ok: true, path };
     })().then(sendResponse, (err) => sendResponse({ ok: false, error: String((err && err.message) || err), code: err && err.code }));

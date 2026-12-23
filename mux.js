@@ -213,7 +213,62 @@
     return concat(out);
   }
 
-  const api = { mux, boxes };
+  // The sound of an MP4 as its own M4A file: the same audio, copied out, nothing re-encoded.
+  function extractAudio(b) {
+    const top = boxes(b);
+    const moov = top.find((x) => x.type === 'moov');
+    if (!moov || top.some((x) => x.type === 'moof')) throw new Error('Not a plain MP4');
+    const inside = (box, ...path) => path.reduce((at, t) => at && child(b, at, t), box);
+    const trak = children(b, moov).find((x) => {
+      const hdlr = x.type === 'trak' && inside(x, 'mdia', 'hdlr');
+      return hdlr && type(b, hdlr.start + hdlr.header + 4) === 'soun';
+    });
+    if (!trak) throw new Error('No sound in this video');
+    const stbl = inside(trak, 'mdia', 'minf', 'stbl');
+    const table = (t) => {
+      const x = child(b, stbl, t);
+      return x && { at: x.start + x.header + 4, n: u32(b, x.start + x.header + 4) };
+    };
+
+    // Where each chunk of sound sits in the file, and how long it is.
+    const stsc = table('stsc');
+    const stsz = table('stsz');
+    const stco = table('stco');
+    const at = stco || table('co64');
+    const sizeOf = (i) => stsz.n || u32(b, stsz.at + 8 + i * 4);
+    const chunks = [];
+    for (let c = 0, run = 0, sample = 0; c < at.n; c++) {
+      while (run + 1 < stsc.n && u32(b, stsc.at + 4 + (run + 1) * 12) <= c + 1) run++;
+      let size = 0;
+      for (let k = u32(b, stsc.at + 4 + run * 12 + 4); k > 0; k--) size += sizeOf(sample++);
+      const o = at.at + 4 + c * (stco ? 4 : 8);
+      const start = stco ? u32(b, o) : u32(b, o) * 2 ** 32 + u32(b, o + 4);
+      if (start + size > b.length) throw new Error('The video is cut short');
+      chunks.push(b.subarray(start, start + size));
+    }
+
+    // The same headers with only the sound's track, pointing at the chunks' new places.
+    const offsets = new Uint8Array(8 + chunks.length * 4);
+    setU32(offsets, 4, chunks.length);
+    const copy = (box) => {
+      if (box.type === 'stco' || box.type === 'co64') return makeBox('stco', [offsets]);
+      if (!CONTAINERS.has(box.type) || box.type === 'udta') return slice(b, box);
+      return makeBox(box.type, children(b, box).filter((x) => x.type !== 'tref').map(copy));
+    };
+    const mvhd = slice(b, child(b, moov, 'mvhd'));
+    const tkhd = child(b, trak, 'tkhd');
+    if (mvhd[8] === 0 && fullBoxVersion(b, tkhd) === 0) setU32(mvhd, 24, u32(b, tkhd.start + tkhd.header + 20)); // the sound's own length
+    const head = () => makeBox('moov', [mvhd, copy(trak)]);
+    const ftyp = makeBox('ftyp', [Uint8Array.from('M4A \0\0\0\0M4A mp42isom', (c) => c.charCodeAt(0))]);
+    let place = ftyp.length + head().length + 8;
+    chunks.forEach((c, i) => {
+      setU32(offsets, 8 + i * 4, place);
+      place += c.length;
+    });
+    return concat([ftyp, head(), makeBox('mdat', chunks)]);
+  }
+
+  const api = { mux, extractAudio, boxes };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.PinpickMux = api;
 })(typeof self !== 'undefined' ? self : this);
