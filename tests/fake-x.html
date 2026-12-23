@@ -1,0 +1,21 @@
+<!doctype html><title>Stand-in X page</title><body style="background:#000;color:#fff;margin:0;font:15px system-ui"><main style="width:600px;margin:20px auto" id="m"></main><script>
+// Same shape as x.com: posts, media boxes, and a data store reachable through React's keys. Real public SpaceX/NASA files.
+const recs = new Map(), id = (n) => btoa('Tweet:' + n), m = document.getElementById('m');
+const add = (r) => (recs.set(r.__id, r), { __ref: r.__id });
+const V = 'https://video.twimg.com/amplify_video/2135227271640137728/vid/avc1/';
+function post(n, handle, text, media, { ad } = {}) {
+  const t = id(n); add({ __id: 'u' + n, __typename: 'UserCore', screen_name: handle }); add({ __id: 'us' + n, core: { __ref: 'u' + n } }); add({ __id: 'ur' + n, result: { __ref: 'us' + n } }); add({ __id: 'c' + n, user_results: { __ref: 'ur' + n } }); add({ __id: 'd' + n, __typename: 'TBirdData', full_text: text });
+  add({ __id: t, __typename: 'Tweet', core: { __ref: 'c' + n }, details: { __ref: 'd' + n } });
+  const a = document.createElement('div'); a.setAttribute('role', 'article'); a.dataset.href = `/${handle}/status/${n}`; a.setAttribute('aria-labelledby', `p${n}-promoted p${n}-social`); a.style.cssText = 'padding:12px;border-bottom:1px solid #333';
+  a.innerHTML = `<p>${ad ? `<span id="p${n}-promoted">Ad</span> ` : ''}@${handle} ${text}</p><div style="display:flex;gap:4px;height:290px"></div>`;
+  media.forEach((x, i) => { const r = { __id: `client:${t}:media_entities2:${i}`, __typename: 'ApiMediaEntity', type: x.type, media_url_https: x.image };
+    if (x.mp4) { add({ __id: `vi${n}${i}`, variants: { __refs: x.mp4.map(([url, bitrate], j) => (add({ __id: `v${n}${i}${j}`, content_type: 'video/mp4', url, bitrate }), `v${n}${i}${j}`)) } }); r.video_info = { __ref: `vi${n}${i}` }; } add(r);
+    const show = x.image.replace(/\.(\w+)$/, '?format=$1&name=medium'); a.lastChild.insertAdjacentHTML('beforeend', `<div style="flex:1;min-width:0;height:290px"><div style="height:100%"><${x.type === 'photo' ? `a href="/${handle}/status/${n}/photo/${i + 1}"` : 'div'} style="display:block;height:100%">${x.type === 'animated_gif' ? `<video muted poster="${x.image}" style="width:100%;height:100%;object-fit:cover"></video>` : `<img src="${show}" style="width:100%;height:100%;object-fit:cover;display:block">`}</${x.type === 'photo' ? 'a' : 'div'}></div></div>`); });
+  const env = { getStore: () => ({ getSource: () => ({ getRecordIDs: () => [...recs.keys()], get: (k) => recs.get(k) }) }) };
+  a.__reactFiber$t = { memoizedProps: {}, return: { memoizedProps: { queryRef: { environment: env } }, return: null } }; m.append(a); }
+const P = 'https://pbs.twimg.com/media/';
+post('2135169835537469642', 'SpaceX', 'Liftoff and return of Super Heavy Booster 23, the first V3 booster 🚀 https://t.co/abc', ['HaGlNdbWAAA6Ayd', 'HaGlOK-XEAAHquk', 'HaGlPBkWIAAAI87'].map((k) => ({ type: 'photo', image: P + k + '.jpg' })));
+post('2135227328619819122', 'SpaceX', 'Flight test: "highlights" / part 1', [{ type: 'video', image: 'https://pbs.twimg.com/amplify_video_thumb/2135227271640137728/img/ChiHX32hVass3cS3.jpg', mp4: [[V + '480x270/0Vj9dR3NcEEUdTg3.mp4?tag=29', 256000], [V + '1280x720/UJKc6PR6guLf6vNk.mp4?tag=29', 2176000]] }]);
+post('2130000000000000001', 'someone', '', [{ type: 'animated_gif', image: 'https://pbs.twimg.com/tweet_video_thumb/HZ8FMw3WEAAte7J.jpg', mp4: [['https://video.twimg.com/tweet_video/HZ8FMw3WEAAte7J.mp4', 0]] }]);
+post('2134019620407234801', 'brand', 'Buy this', [{ type: 'photo', image: P + 'HZ2FoxXXEAAGBf2.jpg' }], { ad: true });
+</script>

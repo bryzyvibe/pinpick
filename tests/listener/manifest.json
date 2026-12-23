@@ -1,0 +1,1 @@
+{"manifest_version":3,"name":"Listener test","version":"1","permissions":["tabCapture","storage"],"action":{"default_popup":"p.html"},"background":{"service_worker":"b.js"}}
