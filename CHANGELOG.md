@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.15.0
+
+- **Name it**: find out which song is in an "Original audio" sound. Pinpick plays the reel on the Sounds page, you click your Shazam extension, and the song goes onto the list.
+- **Song Finder**: every named song gets its full length, a preview and a link to buy it, from Apple's catalog. It's off until you turn it on, on the Sounds page.
+
 ## 1.14.0
 
 - Instagram videos come with their sound as an audio file too: an `.m4a` next to the video, with the same name. You can switch this off in Settings.

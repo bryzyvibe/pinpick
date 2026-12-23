@@ -295,6 +295,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return;
   }
 
+  // The Sounds page plays a reel so Shazam can listen: its video, from the post's public page.
+  if (msg.type === 'pinpick:hear') {
+    publicPost(((msg.link || '').match(/\/p\/([\w-]+)/) || [])[1]).then(
+      (post) => sendResponse({ url: ((post && post.slides.find((s) => s.videoUrl)) || {}).videoUrl || null }),
+      () => sendResponse({ url: null })
+    );
+    return true;
+  }
+
   if (msg.type === 'pinpick:sounds') {
     openSounds(sender.tab);
     return;
@@ -853,7 +862,7 @@ function keepSounds(saved) {
       const old = byId.get(sound.id);
       const from = ((old && old.from) || []).filter((f) => f.link !== link);
       byId.delete(sound.id);
-      byId.set(sound.id, { ...sound, savedAt: now, from: [{ link, handle, file: savedAs, at: now }, ...from].slice(0, 20) });
+      byId.set(sound.id, { ...sound, named: old && old.named, match: old && old.match, savedAt: now, from: [{ link, handle, file: savedAs, at: now }, ...from].slice(0, 20) });
       seen.add(sound.id);
     }
     const next = [...byId.values()].sort((a, b) => b.savedAt - a.savedAt).slice(0, 1000);

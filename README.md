@@ -69,7 +69,9 @@ There are three ways to get the audio itself:
 
 - **The part in the video**: every Instagram video you save gets an `.m4a` next to it, with the same name and length. Switch it off in Settings under the Instagram folder name.
 - **A creator's whole original sound**: open the sound from the Sounds page and press **Save sound** in Pinpick's bar. The button shows when Instagram allows that sound to be downloaded.
-- **A whole song**: Instagram's website only plays a 30-second preview of licensed songs, and Pinpick doesn't download them. The Sounds page links to the full track on Spotify, Apple Music and YouTube Music.
+- **A whole song**: Instagram's website only plays a 30-second preview of licensed songs, and Pinpick doesn't download them. The Sounds page links to the full track on Spotify, Apple Music and YouTube Music. Turn on **Song Finder** there and each song also gets its length, a preview and a link to buy it from the iTunes Store.
+
+Some reels have a song under a plain "Original audio" label. Press **Name it** on the Sounds page: Pinpick plays the reel, you click the Shazam extension in your toolbar, and type the song it finds.
 
 ## Where picks go
 
@@ -99,7 +101,7 @@ Idea pins with several pages save their cover only.
 
 ## Privacy
 
-Pinpick has no server, account or analytics. It talks only to the sites you use it on (Pinterest, and X and Instagram if you switch them on) and their image and video servers, using the tab you already have open. On X and Instagram it reads posts your tab has already loaded, and never likes, shares, follows or posts. When Instagram has only loaded a cover, Pinpick reads that post's public page without your login. It never sees your password. Settings, picks, sounds and a log of the last 30 events stay in your browser.
+Pinpick has no server, account or analytics. It talks only to the sites you use it on (Pinterest, and X and Instagram if you switch them on) and their image and video servers, using the tab you already have open. On X and Instagram it reads posts your tab has already loaded, and never likes, shares, follows or posts. When Instagram has only loaded a cover, Pinpick reads that post's public page without your login. It never sees your password. If you turn on Song Finder, Pinpick sends the titles and artists of your saved songs, and what you type under **Name it**, to Apple's public song search. Settings, picks, sounds and a log of the last 30 events stay in your browser.
 
 ## Development
 
@@ -112,6 +114,7 @@ There's no build step and there are no dependencies. Clone the repo and choose t
 | `sites/pinterest-page.js`, `sites/x-page.js`, `sites/instagram-page.js` | Read titles and video addresses from the site's own page data |
 | `sites/instagram-post.js` | Reads one Instagram post: its files and its sound |
 | `sounds.html`, `sounds.js` | The list of saved sounds |
+| `songs.js` | Song Finder: looks songs up in Apple's catalog |
 | `sites/pinterest-boards.js` | Lists, makes and saves to Pinterest boards |
 | `background.js` | Finds the best file for each pick, downloads it, opens settings |
 | `offscreen.js`, `mux.js` | Joins video and sound, and copies the sound out of a video |
