@@ -10,7 +10,7 @@ grep -q "^## $version\$" CHANGELOG.md || { echo "Add $version to CHANGELOG.md fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/pinpick"
-cp -R manifest.json ./*.js ./*.html icons sites LICENSE "$tmp/pinpick/"
+cp -R manifest.json ./*.js ./*.html icons sites vendor LICENSE "$tmp/pinpick/"
 mkdir -p dist
 out="$PWD/dist/Pinpick-$version.zip"
 rm -f "$out"

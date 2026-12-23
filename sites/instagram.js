@@ -51,17 +51,24 @@
   const mediaIn = (tile) => [...tile.querySelectorAll(MEDIA_SELECTOR)].find(bigEnough) || null;
 
   // The box around the picture. In a carousel the slides sit in a strip, so keep going past the
-  // strip to the frame around it, which has the size of one slide.
+  // strip to the frame around it. On grids (Saved, Explore, Profile), 9:16 and 16:9 covers often
+  // overflow their cropped 4:5/1:1 wrapper div, so fall back to that non-inline clipping frame.
   function tileFor(el) {
     if (!bigEnough(el) || el.closest('header, nav') || !codeOf(el)) return null;
     const { width, height } = el.getBoundingClientRect();
     let tile = null;
+    let clipped = null;
     for (let box = el.parentElement; box && box !== document.body && !/^(ARTICLE|MAIN)$/.test(box.tagName); box = box.parentElement) {
       const r = box.getBoundingClientRect();
       if (r.height > height + 6 || (r.width > width + 6 && box.tagName !== 'UL')) break;
+      const cs = getComputedStyle(box);
+      if (cs.display === 'inline') continue;
       if (Math.abs(r.width - width) <= 6 && Math.abs(r.height - height) <= 6) tile = box;
+      else if (box.clientWidth >= 100 && box.clientHeight >= 100 && (/hidden|clip/.test(cs.overflow + cs.overflowX + cs.overflowY) || box.closest(POST_LINK))) {
+        clipped = box;
+      }
     }
-    return tile;
+    return tile || clipped;
   }
 
   function describe(tile, media) {
@@ -154,6 +161,8 @@
     noTopic: 'Posts', // folder for a post opened from a link
     mediaSelector: MEDIA_SELECTOR,
     isMedia: bigEnough,
+    // Keep overlays on the visible tile box so cropped 9:16/16:9 covers still show the checkmark.
+    boxFor: (_media, tile) => tile,
     tileFor,
     tileId: (tile) => {
       const el = mediaIn(tile);

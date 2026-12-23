@@ -143,6 +143,7 @@
   function mux(videoBytes, audioBytes) {
     const V = parseTrack(videoBytes);
     const A = parseTrack(audioBytes);
+    if (!V.frags.length || !A.frags.length) throw new Error('Not a fragmented MP4');
     const vb = V.b;
     const ab = A.b;
     const audioId = A.trackId === V.trackId ? V.trackId + 1 : A.trackId;

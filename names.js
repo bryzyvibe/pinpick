@@ -88,6 +88,7 @@ const PinpickNames = (() => {
 
   // The name without its number, or '' when there's nothing to go on.
   function nameFor(item) {
+    if (item.site === 'youtube') return pinTitle(item.title) || pinTitle(item.alt) || (item.videoId ? `Video ${item.videoId}` : 'Video');
     if (item.site === 'x' || item.site === 'instagram') {
       const old = String(item.title || '').match(/^(@[\w.]+)(?: – ([\s\S]*))?$/) || [];
       const handle = item.handle ? `@${item.handle}` : old[1] || '';

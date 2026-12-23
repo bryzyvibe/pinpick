@@ -18,11 +18,23 @@
   .tools { display:flex; gap:10px; flex-wrap:wrap; margin-bottom: 14px; }
   input { flex:1; min-width: 180px; font: inherit; color: inherit; background: var(--field); border: 1px solid transparent; border-radius: 999px; padding: 8px 16px; outline: none; }
   input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(10,132,255,.2); }
-  button, a.btn { font: inherit; font-size: 14px; font-weight: 600; border:0; border-radius: 999px; padding: 8px 15px; cursor: pointer; background: var(--field); color: inherit; text-decoration: none; white-space: nowrap; transition: transform .12s ease; }
+  button, a.btn, select.pill { font: inherit; font-size: 14px; font-weight: 600; border:0; border-radius: 999px; padding: 8px 15px; cursor: pointer; background: var(--field); color: inherit; text-decoration: none; white-space: nowrap; transition: transform .12s ease; }
+  select.pill { padding-right: 12px; }
   button:active, a.btn:active { transform: scale(.97); }
-  button:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  button:focus-visible, a:focus-visible, select.pill:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
   button[aria-pressed=true] { background: var(--hotbg); color: var(--hot); }
+  .pill-blue[aria-pressed=true] { background: rgba(10,132,255,.14); color: var(--blue); }
   .btn.primary { background: var(--blue); color:#fff; }
+  .subtools { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom: 12px; }
+  .seg { display:inline-flex; padding:2px; border-radius:999px; background:var(--field); }
+  .seg button { background:transparent; padding:5px 12px; font-size:13px; color:var(--dim); }
+  .seg button[aria-pressed=true] { background:var(--card); color:var(--ink); box-shadow:0 1px 3px rgba(0,0,0,.14); }
+  li.sec-head { padding: 10px 20px; background: var(--bg); font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); justify-content: space-between; }
+  li.sec-head span:last-child { font-weight: 600; opacity: .75; }
+  .vibe { flex:none; font-size:12px; font-weight:600; padding:2px 9px; border-radius:999px; background:rgba(10,132,255,.14); color:var(--blue); cursor:pointer; border:0; }
+  .src-tag { flex:none; font-size:11.5px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--field); color:var(--dim); }
+  .vibebox { flex-basis:100%; background:var(--bg); border-radius:12px; padding:12px 14px; margin:8px 0 4px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .vibebox input { background:var(--card); border-color:var(--line); min-width:200px; }
   ul { list-style:none; margin:0; padding:0; background:var(--card); border:1px solid var(--line); border-radius:16px; }
   li { display:flex; gap:14px; align-items:center; padding: 14px 16px 14px 20px; }
   li + li { border-top: 1px solid var(--line); }
@@ -40,13 +52,32 @@
   li { flex-wrap: wrap; row-gap: 2px; }
   .full { white-space: normal; flex-basis: 100%; }
   .full a, .full button { white-space: nowrap; }
-  button.text { background:none; padding:0; font-size:inherit; font-weight:inherit; text-decoration:underline; border-radius:4px; }
+  button.text, button.vibe-add { background:none; padding:0; font-size:inherit; font-weight:inherit; text-decoration:underline; border-radius:4px; }
   .naming { flex-basis:100%; background:var(--bg); border-radius:12px; padding:14px; margin:10px 0 4px; }
   .naming .say { font-size:14px; margin-bottom:10px; text-wrap:pretty; }
   .naming .line { display:flex; gap:8px; }
   .naming input { background:var(--card); border-color:var(--line); min-width:0; }
   .picks { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
   .picks button { font-weight:500; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+  .ytbox { flex-basis:100%; background:var(--bg); border-radius:12px; padding:14px; margin:10px 0 4px; }
+  .ytbox .line { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .ytbox input { background:var(--card); border-color:var(--line); min-width:180px; }
+  .ytbox .where { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px; font-size:13.5px; color:var(--dim); }
+  .ytbox .where button { font-size:13px; padding:5px 12px; }
+  .ytbox .where button[aria-pressed=true] { background:rgba(10,132,255,.14); color:var(--blue); }
+  .ytlist { display:grid; gap:8px; margin-top:12px; }
+  .ytrow { display:flex; gap:12px; align-items:center; padding:8px 10px; border-radius:10px; background:var(--card); border:1px solid var(--line); }
+  .ytrow img { flex:none; width:72px; height:42px; object-fit:cover; border-radius:6px; background:var(--field); }
+  .ytrow .meta { flex:1; min-width:0; }
+  .ytrow .yt-title { font-weight:600; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ytrow .yt-by { color:var(--dim); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ytrow .dur { flex:none; font-size:12.5px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--dim); background:var(--field); padding:2px 8px; border-radius:999px; }
+  .ytrow .round { width:32px; height:32px; }
+  .ytrow .round svg { width:16px; height:16px; }
+  .yt-status { font-size:13.5px; color:var(--dim); margin-top:10px; }
+  .saved-mp3 { color:#248A3D; font-weight:600; }
+  @media (prefers-color-scheme: dark) { .saved-mp3 { color:#30D158; } }
+  .batch-stop { background:rgba(255,69,58,.16); color:#FF453A; }
   .plays .full { padding-left:52px; }
   .used { display:flex; }
   .used a { overflow:hidden; text-overflow:ellipsis; }
@@ -76,11 +107,27 @@
   <header><img src="icons/icon128.png" alt=""><h1>Sounds</h1></header>
   <p class="lede">The audio from Instagram reels you've saved. Open one and choose <b>Use audio</b> on your phone to post with the same sound.</p>
   <div class="tools" id="tools" hidden>
-    <input id="find" type="search" placeholder="Find a song, artist or file" aria-label="Find a sound">
+    <input id="find" type="search" placeholder="Find a song, artist, vibe, folder or file" aria-label="Find a sound">
+    <select id="sort" class="pill" aria-label="Sort and group sounds">
+      <option value="newest">Newest first</option>
+      <option value="oldest">Oldest first</option>
+      <option value="folder">Group by folder</option>
+      <option value="source">Group by source</option>
+      <option value="title">Title A–Z</option>
+    </select>
     <button id="hot" aria-pressed="false">Trending</button>
     <button id="finder" class="finder" aria-pressed="false">Song Finder</button>
+    <button id="batchMp3" hidden>Get missing MP3s</button>
     <button id="copyAll">Copy all links</button>
     <button id="csv" title="Save the list as a spreadsheet">Spreadsheet</button>
+  </div>
+  <div class="subtools" id="subtools" hidden>
+    <div class="seg" id="srcSeg" role="group" aria-label="Filter by site">
+      <button data-src="all" aria-pressed="true">All</button>
+      <button data-src="instagram" aria-pressed="false">Instagram</button>
+      <button data-src="youtube" aria-pressed="false">YouTube</button>
+    </div>
+    <button id="needsMp3" class="pill-blue" aria-pressed="false" hidden>Needs MP3</button>
   </div>
   <p class="note" id="finderNote" hidden></p>
   <ul id="list" hidden></ul>

@@ -2,7 +2,7 @@
 
 # Pinpick
 
-Select pins on Pinterest like photos on an iPhone, then save them all at once in full quality: photos, GIFs and videos with sound. Works on X and Instagram too, if you switch them on.
+Select pins on Pinterest like photos on an iPhone, then save them all in full quality: photos, GIFs and videos with sound. Works on X, Instagram and YouTube too, if you switch them on.
 
 Works in Chrome, Dia, Cra, Arc, Brave, Edge and other Chromium browsers. Not Safari or Firefox.
 
@@ -69,9 +69,19 @@ There are three ways to get the audio itself:
 
 - **The part in the video**: every Instagram video you save gets an `.m4a` next to it, with the same name and length. Switch it off in Settings under the Instagram folder name.
 - **A creator's whole original sound**: open the sound from the Sounds page and press **Save sound** in Pinpick's bar. The button shows when Instagram allows that sound to be downloaded.
-- **A whole song**: Instagram's website only plays a 30-second preview of licensed songs, and Pinpick doesn't download them. The Sounds page links to the full track on Spotify, Apple Music and YouTube Music, and each song's **YouTube** button opens a search for its title and artist. Turn on **Song Finder** there and each song also gets its length, a preview and a link to buy it from the iTunes Store.
+- **A whole song**: when YouTube is turned on, press **Get MP3** on the Sounds page (or **Get full song** in the bar right after saving a reel) to search YouTube, preview the top ranked matches right in the player, and save the full track as a tagged `.mp3` with cover art into your current collection or `YouTube/Songs`. You can also click **Get missing MP3s** at the top of Sounds to save them all in one batch, or click **YouTube** to open YouTube search straight in MP3 Select mode. Turn on **Song Finder** for each song's exact length (used to rank YouTube matches), artwork, a preview and links to Spotify, Apple Music, YouTube Music and the iTunes Store.
 
 Some reels have a song under a plain "Original audio" label. Press **Name it** on the Sounds page: Pinpick plays the reel, you click the Shazam extension in your toolbar, and type the song it finds, or press **No song found**.
+
+## Use it on YouTube
+
+YouTube is off until you turn it on: right-click the toolbar icon → **Settings…** → **Sites** → **YouTube**, and allow it when your browser asks.
+
+- Pick videos on search results, home, subscriptions, channel pages, playlists, Shorts and a video's own page (**Add this video**). A pick is one video; ads, playlists and mixes are left out.
+- Picks go to `Downloads/YouTube/<search, channel or feed> <date>/01 Title.mp4` (or `.mp3`). Collections can hold picks from every site.
+- By default they are saved as **MP4** at **Max** quality, with picture and sound merged into one MP4, up to 4K where YouTube offers it. Above 1080p YouTube often uses AV1; choose 1080p if your player can't open AV1.
+- Use the **MP4 / MP3** chip in the bar (or Settings under YouTube) to save just the sound as **MP3** instead, at 320 kbps by default (256, 192 or 128 too), tagged with ID3 title, artist and cover art, or to cap the MP4 quality at 4K, 1440p, 1080p, 720p, 480p or 360p. The choice is kept for next time.
+- Pinpick asks YouTube's player service for the video's public streams when you download (without sending your login cookies) and converts MP3 on your Mac. Made-for-kids videos save up to 1080p. Live streams and private, age-restricted or members-only videos can't be saved.
 
 ## Where picks go
 
@@ -101,28 +111,32 @@ Idea pins with several pages save their cover only.
 
 ## Privacy
 
-Pinpick has no server, account or analytics. It talks only to the sites you use it on (Pinterest, and X and Instagram if you switch them on) and their image and video servers, using the tab you already have open. On X and Instagram it reads posts your tab has already loaded, and never likes, shares, follows or posts. When Instagram has only loaded a cover, Pinpick reads that post's public page without your login. It never sees your password. If you turn on Song Finder, Pinpick sends the titles and artists of your saved songs, and what you type under **Name it**, to Apple's public song search. Settings, picks, sounds and a log of the last 30 events stay in your browser.
+Pinpick has no server, account or analytics. It talks only to the sites you use it on (Pinterest, and X, Instagram and YouTube if you switch them on) and their image and video servers, using the tab you already have open. On X and Instagram it reads posts your tab has already loaded, and never likes, shares, follows or posts. When Instagram has only loaded a cover, Pinpick reads that post's public page without your login. On YouTube it asks YouTube's player service for the video's public formats **from an open YouTube tab** without your login (`credentials: 'omit'`), and downloads from Google's video servers without cookies. If no YouTube tab is open, it opens one quietly for the batch and closes it afterwards. MP3 conversion happens in your browser. It never sees your password. If you turn on Song Finder, Pinpick sends the titles and artists of your saved songs, and what you type under **Name it**, to Apple's public song search. Settings, picks, sounds and a log of the last 30 events stay in your browser.
 
 ## Development
 
-There's no build step and there are no dependencies. Clone the repo and choose that folder with **Load unpacked**. Pinpick reloads itself when `version` in `manifest.json` changes; for anything else, press reload on the extensions page.
+There's no build step. Everything is plain JavaScript, plus one small vendored MP3 encoder (LAME compiled to WebAssembly, from the MIT-licensed `wasm-media-encoders` package) in `vendor/`. Clone the repo and choose that folder with **Load unpacked**. Pinpick reloads itself when `version` in `manifest.json` changes; for anything else, press reload on the extensions page.
 
 | File | What it does |
 | --- | --- |
 | `content.js` | Select mode, the bar and its menus |
-| `sites/pinterest.js`, `sites/x.js`, `sites/instagram.js` | How to find picks on each site and what to know about them |
+| `sites/pinterest.js`, `sites/x.js`, `sites/instagram.js`, `sites/youtube.js` | How to find picks on each site and what to know about them |
 | `sites/pinterest-page.js`, `sites/x-page.js`, `sites/instagram-page.js` | Read titles and video addresses from the site's own page data |
 | `sites/instagram-post.js` | Reads one Instagram post: its files and its sound |
+| `sites/youtube-formats.js` | Asks YouTube for a video's MP4 picture and M4A/WebM sound, and picks the best quality |
 | `sounds.html`, `sounds.js` | The list of saved sounds |
 | `songs.js` | Song Finder: looks songs up in Apple's catalog |
 | `sites/pinterest-boards.js` | Lists, makes and saves to Pinterest boards |
 | `background.js` | Finds the best file for each pick, downloads it, opens settings |
-| `offscreen.js`, `mux.js` | Joins video and sound, and copies the sound out of a video |
+| `offscreen.js`, `mux.js`, `vendor/wasm-media-encoders/` | Joins video and sound, copies the sound out of a video, and encodes MP3 |
 | `folder.js` | Saves into a folder you chose, and reads the names and numbers already there |
-| `names.js` | File names, with separate rules for Pinterest, and for X and Instagram |
+| `names.js` | File names, with separate rules for Pinterest, for X and Instagram, and for YouTube |
 | `options.html`, `options.js` | The settings page |
+| `tests/` | Browser tests: `tests/run.sh` runs them all |
 
 To try a change in your own browsers, keep the folders they load separate from this repo, list them in `install-folders.txt` (one per line), and run `scripts/install.sh`.
+
+[AGENTS.md](AGENTS.md) is the full guide to the code, the design and the rules, for people and coding agents.
 
 To release: raise `version` in `manifest.json`, add it to `CHANGELOG.md`, and run `scripts/package.sh`. It checks the code and writes `dist/Pinpick-<version>.zip`.
 

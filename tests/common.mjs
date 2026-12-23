@@ -1,0 +1,14 @@
+// What most suites need: the extension in a fresh browser, one page, and helpers for the bar, storage and saved files.
+import { open, ok, sleep, R } from './lib.mjs'; export { ok, sleep, R }; const fs = await import('node:fs');
+export async function start(D, port, url) {
+  const b = await open(port, D + '/ext'); const files = () => fs.readdirSync(D + '/dl', { recursive: true }).filter(f => /\.\w{3,4}$/.test(f)).sort(); const p = await b.tab(url);
+  await sleep(url.includes('pinterest') ? 9000 : 3500); await b.call('Target.activateTarget', { targetId: p.id });
+  const get = async (k) => JSON.parse(await b.sw.ev(`chrome.storage.local.get('${k}').then(r => JSON.stringify(r['${k}'] ?? null))`)); const set = (o) => b.sw.ev(`chrome.storage.local.set(${JSON.stringify(o)})`);
+  const q = (s) => p.ev(`${R}.querySelector(${JSON.stringify(s)})?.textContent.trim()`); const click = (s) => p.ev(`${R}.querySelector(${JSON.stringify(s)}).click()`);
+  const save = async (tray) => { await set({ pinpickTray: tray }); await sleep(900); const was = new Set(files()); await click('[data-act=download]'); let st = '', seen = new Set(); for (let i = 0; i < 400 && !/^Saved|failed/.test(st); i++) { await sleep(50); st = await q('.count'); seen.add(await q('[data-act=download]') + ' | ' + st); } await sleep(500); return { st, seen: [...seen], added: files().filter(f => !was.has(f)) }; };
+  // a chosen folder, stood in for by the extension's private storage
+  const opt = await b.tab(`chrome-extension://${b.id}/options.html`); await sleep(700);
+  const choose = (name, inside) => opt.ev(`(async () => { const r = await navigator.storage.getDirectory(); const d = await r.getDirectoryHandle(${JSON.stringify(name)}, { create: true }); for (const f of ${JSON.stringify(inside)}) { let x = d; const parts = f.split('/'); const leaf = parts.pop(); for (const q of parts) x = await x.getDirectoryHandle(q, { create: true }); const h = await x.getFileHandle(leaf, { create: true }); const w = await h.createWritable(); await w.write('hello'); await w.close(); } window.showDirectoryPicker = async () => d; document.getElementById('choose').click(); })()`);
+  const back = () => b.call('Target.activateTarget', { targetId: p.id }); await back();
+  return { b, p, files, get, set, q, click, save, opt, choose, back };
+}

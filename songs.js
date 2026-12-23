@@ -25,14 +25,20 @@ globalThis.PinpickSongs = (() => {
   }
 
   const https = (u) => (/^https:\/\//.test(u || '') ? u : null);
+  const art = (u) => {
+    const ok = https(u);
+    return ok ? ok.replace(/\/\d+x\d+bb\./i, '/600x600bb.') : null;
+  };
   const tidy = (r) => ({
     title: r.trackName,
     artist: r.artistName || '',
+    album: r.collectionName || '',
     ms: r.trackTimeMillis || 0,
     price: r.trackPrice > 0 ? r.trackPrice : null,
     currency: r.currency || null,
     url: https(r.trackViewUrl),
     preview: https(r.previewUrl),
+    cover: art(r.artworkUrl100 || r.artworkUrl60),
   });
 
   function country() {

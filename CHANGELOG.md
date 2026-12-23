@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.18.5
+
+- Added **Backup & transfer** in Settings: export and import your sounds, collections, folder counters, Pinterest board choices and settings as JSON when switching browsers or Macs (merges cleanly without overwriting existing items).
+- Dia optimizations: full-song MP3 saves from Sounds now suppress Dia’s download pop-up panel, opening Sounds reuses the existing Sounds tab without resetting your filters/scroll, Settings tab focus checks are faster, and **Name it** includes an **Open reel** link plus macOS Menu Bar Shazam guidance.
+
+## 1.18.4
+
+- Fixed: every Instagram grid tile (including cropped 9:16 and 16:9 reel covers on Saved, Explore and Profile) now gets its top-right select circle and is selectable in one tap, including as you scroll.
+- Upgraded Sounds dashboard: sort by date or title, group into sections by folder/collection or source (Instagram vs YouTube), filter by source or **Needs MP3**, and tag any sound with a **Vibe** note (e.g. "electronic digital vibe") that is searchable and exported in the spreadsheet. YouTube MP3 downloads are now tracked in Sounds too.
+- Fixed: full-song MP3 saves from the Sounds page now also reset Cra’s download location back to `~/Downloads`.
+
+## 1.18.3
+
+- Fixed: **Get MP3** on the Sounds page could hang on "Searching YouTube…" when background YouTube tabs were sleeping. YouTube search now runs directly (~1s, no YouTube tab needed), background tab messages have a strict timeout and skip discarded tabs, and the Sounds page tracks how many full MP3s are saved while preserving search input focus.
+- Fixed: flickering, dropped toolbar text, and orphaned checkmarks on Instagram's scrolling grids by isolating the bar's GPU compositing layer, removing per-tile blur layers, cleaning up recycled tiles, and stopping the observer from re-triggering on Pinpick's own badges.
+
+## 1.18.2
+
+- Much faster YouTube downloads: parallel HTTP Range chunking speeds up MP3 audio ~35× and large MP4 videos ~5–6×, and MP3/1080p picks go straight to the fastest working client.
+- Tagged MP3s: saved MP3s now include ID3v2.3 title, artist, album and cover artwork for Finder, Apple Music and video editors.
+- Instagram reels → full YouTube MP3s: press **Get MP3** on the Sounds page (or **Get full song** in the bar right after saving a reel) to see ranked YouTube matches, preview them in the player, and save the full track as an MP3 into your collection or `YouTube/Songs`. Includes batch **Get missing MP3s** with a **Stop** button, and clicking **YouTube** opens search straight in MP3 Select mode.
+
+## 1.18.1
+
+- Fixed: YouTube downloads could fail in signed-in browsers or hit stream 403s. Pinpick now requests public streams without sending browser cookies (`credentials: 'omit'`), falls back across YouTube player clients (`VISIONOS`, `IOS_PRODUCER`, `ANDROID_VR`) if one fails or returns 403, and logs the actual failure reason in `pinpickLog`.
+
+## 1.18.0
+
+- Pinpick works on YouTube: turn it on in Settings under Sites, pick videos on search results, feeds, channels, playlists, Shorts and video pages, and save them all at once.
+- Choose **MP4** (the default, best quality up to 4K with picture and sound merged) or **MP3** (320 kbps by default; 256, 192 or 128 too), and a quality cap, with the chip in the bar or in Settings under YouTube.
+- YouTube picks go to `Downloads/YouTube` (renameable), follow the same sorting and collections, and are named after the video.
+
 ## 1.17.0
 
 - Every sound with a known song has a **YouTube** button on the Sounds page: it opens YouTube with the song and artist already searched. The spreadsheet has the same link for each song.

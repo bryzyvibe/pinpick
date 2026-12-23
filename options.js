@@ -1,5 +1,5 @@
 // Pinpick settings page: folder name and subfolder layout, stored in chrome.storage.local.
-const DEFAULTS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', soundFiles: true, layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false };
+const DEFAULTS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', rootYouTube: 'YouTube', soundFiles: true, layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false, ytFormat: 'mp4', ytVideoQuality: 'max', ytAudioQuality: '320' };
 const $ = (id) => document.getElementById(id);
 const rootInput = $('root');
 const preview = $('preview');
@@ -77,12 +77,18 @@ function render() {
   $('boardSecret').checked = settings.boardSecret !== false;
   $('boardAuto').checked = settings.boardAuto === true;
   $('soundFiles').checked = settings.soundFiles !== false;
+  document.querySelectorAll('input[name=ytFormat]').forEach((r) => (r.checked = r.value === (settings.ytFormat || 'mp4')));
+  document.querySelectorAll('input[name=ytVideoQuality]').forEach((r) => (r.checked = r.value === (settings.ytVideoQuality || 'max')));
+  document.querySelectorAll('input[name=ytAudioQuality]').forEach((r) => (r.checked = r.value === (settings.ytAudioQuality || '320')));
+  $('ytVideoQualityRow').hidden = (settings.ytFormat || 'mp4') !== 'mp4';
+  $('ytAudioQualityRow').hidden = (settings.ytFormat || 'mp4') !== 'mp3';
 }
 
 // Each site's switch is the browser's own permission for it, so it's always true to what Pinpick can do.
 const SITES = [
   { key: 'X', root: 'rootX', name: 'X', open: 'x.com', origins: ['https://x.com/*', 'https://*.twimg.com/*'] },
   { key: 'Instagram', root: 'rootInstagram', name: 'Instagram', open: 'instagram.com', origins: ['https://www.instagram.com/*', 'https://*.cdninstagram.com/*', 'https://*.fbcdn.net/*'] },
+  { key: 'YouTube', root: 'rootYouTube', name: 'YouTube', open: 'youtube.com', origins: ['https://*.youtube.com/*', 'https://*.googlevideo.com/*', 'https://i.ytimg.com/*'] },
 ];
 async function refreshSites() {
   for (const { key, origins } of SITES) {
@@ -190,7 +196,114 @@ chrome.storage.onChanged.addListener((ch, area) => {
     save();
   })
 );
+['ytFormat', 'ytVideoQuality', 'ytAudioQuality'].forEach((name) =>
+  document.querySelectorAll(`input[name=${name}]`).forEach((r) =>
+    r.addEventListener('change', () => {
+      if (!r.checked) return;
+      settings[name] = r.value;
+      render();
+      save();
+    })
+  )
+);
 $('open').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'pinpick:reveal', downloadId: null, from: 'folder' }));
+
+// ---- Backup & transfer (Export / Import between browsers) ----
+function showBackupNote(text) {
+  $('backupNote').textContent = text;
+  $('backupNote').hidden = !text;
+}
+$('exportBackup').addEventListener('click', async () => {
+  const keys = ['pinpickSettings', 'pinpickSounds', 'pinpickTops', 'pinpickBoardChoice'];
+  const data = await chrome.storage.local.get(keys);
+  const payload = {
+    pinpickBackup: 1,
+    exportedAt: new Date().toISOString(),
+    pinpickSettings: data.pinpickSettings || settings,
+    pinpickSounds: data.pinpickSounds || [],
+    pinpickTops: data.pinpickTops || {},
+    pinpickBoardChoice: data.pinpickBoardChoice || {},
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const a = Object.assign(document.createElement('a'), { download: `pinpick-backup-${today}.json`, href: URL.createObjectURL(blob) });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  showBackupNote(`Exported ${payload.pinpickSounds.length} sounds and ${(payload.pinpickSettings.collections || []).length} collections.`);
+});
+$('importBackup').addEventListener('click', () => {
+  $('importFile').value = '';
+  $('importFile').click();
+});
+$('importFile').addEventListener('change', async () => {
+  const file = $('importFile').files && $('importFile').files[0];
+  if (!file) return;
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch (_) {
+    showBackupNote("That file couldn't be read as a Pinpick backup.");
+    return;
+  }
+  if (!data || typeof data !== 'object' || (!data.pinpickBackup && !data.pinpickSounds && !data.pinpickSettings)) {
+    showBackupNote("That doesn't look like a Pinpick backup file.");
+    return;
+  }
+  const cur = await chrome.storage.local.get(['pinpickSettings', 'pinpickSounds', 'pinpickTops', 'pinpickBoardChoice']);
+  const curSettings = { ...DEFAULTS, ...(cur.pinpickSettings || {}) };
+  const inSettings = data.pinpickSettings && typeof data.pinpickSettings === 'object' ? data.pinpickSettings : {};
+  const seenCol = new Set();
+  const collections = [...(inSettings.collections || []), ...(curSettings.collections || [])]
+    .map((c) => String(c || '').trim())
+    .filter((c) => c && !seenCol.has(c.toLowerCase()) && seenCol.add(c.toLowerCase()))
+    .slice(0, 12);
+  const nextSettings = { ...curSettings, ...inSettings, collections };
+
+  // Merge sounds by id (preserving any existing local sounds and keeping newest metadata).
+  const byId = new Map((cur.pinpickSounds || []).map((s) => [s.id, s]));
+  for (const s of Array.isArray(data.pinpickSounds) ? data.pinpickSounds : []) {
+    if (!s || !s.id) continue;
+    const old = byId.get(s.id);
+    if (!old) {
+      byId.set(s.id, s);
+      continue;
+    }
+    const seenFrom = new Set();
+    const from = [...(s.from || []), ...(old.from || [])].filter((f) => f && f.link && !seenFrom.has(f.link) && seenFrom.add(f.link)).slice(0, 20);
+    byId.set(s.id, {
+      ...old,
+      ...s,
+      named: s.named || old.named || null,
+      vibe: s.vibe || old.vibe || null,
+      match: s.match || old.match || null,
+      savedMp3: s.savedMp3 || old.savedMp3 || null,
+      savedAt: Math.max(s.savedAt || 0, old.savedAt || 0),
+      from,
+    });
+  }
+  const nextSounds = [...byId.values()].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0)).slice(0, 1000);
+
+  // Merge folder counters taking the higher number so numbering never collides.
+  const nextTops = { ...(cur.pinpickTops || {}) };
+  for (const [k, v] of Object.entries(data.pinpickTops || {})) {
+    const n = Number(v) || 0;
+    if (n > (Number(nextTops[k]) || 0)) nextTops[k] = n;
+  }
+
+  // Keep existing browser's Pinterest board choices, adding any missing ones from backup.
+  const nextBoards = { ...(data.pinpickBoardChoice || {}), ...(cur.pinpickBoardChoice || {}) };
+
+  await chrome.storage.local.set({
+    pinpickSettings: nextSettings,
+    pinpickSounds: nextSounds,
+    pinpickTops: nextTops,
+    pinpickBoardChoice: nextBoards,
+  });
+  settings = nextSettings;
+  rootInput.value = settings.root;
+  for (const { key, root } of SITES) $(`root${key}`).value = settings[root];
+  await refreshChosen();
+  showBackupNote(`Imported ${nextSounds.length} sounds, ${collections.length} collections and ${Object.keys(nextTops).length} folder counters ✓`);
+});
 
 async function refreshChosen() {
   kept = await PinpickFolder.status();
