@@ -151,6 +151,9 @@ async function copy(button, text) {
   setTimeout(() => (button.textContent = was), 1400);
 }
 
+// A YouTube search for the song, ready to open. The song's own page isn't known, so you pick the right result.
+const youtube = (song) => `https://www.youtube.com/results?search_query=${encodeURIComponent([song.title, song.artist].filter(Boolean).join(' ').replace(/[´`‘’]/g, "'"))}`;
+
 // "Full song: 1:51 · Preview · iTunes $0.69 · Spotify · Apple Music · YouTube Music"
 function fullSong(s, song) {
   const line = el('div', 'from full', 'Full song: ');
@@ -327,6 +330,7 @@ function row(s) {
     name.onclick = () => (naming && naming.id === s.id ? stopNaming() : startNaming(s));
     acts.append(name);
   }
+  if (song) acts.append(Object.assign(el('a', 'btn', 'YouTube'), { href: youtube(song), target: '_blank', rel: 'noreferrer', title: `Search YouTube for “${[song.title, song.artist].filter(Boolean).join(' ')}”` }));
   acts.append(copyBtn, Object.assign(el('a', 'btn primary', 'Open'), { href: s.url, target: '_blank', rel: 'noreferrer' }), remove);
   if (reelsOf(s).length) {
     const b = el('button', 'round');
@@ -378,7 +382,7 @@ $('copyAll').addEventListener('click', () => copy($('copyAll'), shown().map((s) 
 $('csv').addEventListener('click', () => {
   // A leading = + - or @ would run as a formula in a spreadsheet.
   const cell = (v) => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
-  const lines = [['Sound', 'Artist', 'Full length', 'Trending', 'Audio link', 'File', 'Post', 'Saved'], ...shown().flatMap((s) => s.from.map((f) => [(songIn(s) || s).title, (songIn(s) || s).artist, s.match && s.match.ms ? clock(s.match.ms) : '', s.trending ? 'yes' : '', s.url, f.file, f.link, new Date(f.at).toISOString().slice(0, 10)]))];
+  const lines = [['Sound', 'Artist', 'Full length', 'Trending', 'YouTube search', 'Audio link', 'File', 'Post', 'Saved'], ...shown().flatMap((s) => s.from.map((f) => [(songIn(s) || s).title, (songIn(s) || s).artist, s.match && s.match.ms ? clock(s.match.ms) : '', s.trending ? 'yes' : '', songIn(s) ? youtube(songIn(s)) : '', s.url, f.file, f.link, new Date(f.at).toISOString().slice(0, 10)]))];
   const a = Object.assign(document.createElement('a'), { download: 'Instagram sounds.csv', href: URL.createObjectURL(new Blob(['\ufeff' + lines.map((l) => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv' })) });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);

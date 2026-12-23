@@ -10,7 +10,7 @@
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
-  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 72px; }
+  main { max-width: 900px; margin: 0 auto; padding: 56px 24px 72px; }
   header { display:flex; align-items:center; gap:14px; }
   header img { width:44px; height:44px; border-radius:11px; }
   h1 { font-size: 26px; letter-spacing:-.02em; margin:0; line-height:1.15; }
@@ -57,7 +57,7 @@
   .round.wait { animation: wait 1s ease-in-out infinite; }
   @keyframes wait { 50% { opacity:.4; } }
   body.playing main { padding-bottom: 140px; }
-  #player { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); width:min(712px, calc(100vw - 32px)); display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:18px; background:var(--card); border:1px solid var(--line); box-shadow:0 12px 40px rgba(0,0,0,.18); }
+  #player { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); width:min(852px, calc(100vw - 32px)); display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:18px; background:var(--card); border:1px solid var(--line); box-shadow:0 12px 40px rgba(0,0,0,.18); }
   #player .now { flex:0 1 190px; min-width:0; }
   #player .now div { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
   #pTitle { font-weight:600; }

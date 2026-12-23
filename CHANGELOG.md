@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.17.0
+
+- Every sound with a known song has a **YouTube** button on the Sounds page: it opens YouTube with the song and artist already searched. The spreadsheet has the same link for each song.
+
 ## 1.16.0
 
 - **Your picks**: click "3 picked" in the bar to see what you've picked, from every tab, grouped by site and page. Open a pick, take it off the list, or download one group. When your picks are from another site, the bar says which.
