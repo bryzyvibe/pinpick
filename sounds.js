@@ -2,10 +2,16 @@
 const $ = (id) => document.getElementById(id);
 let sounds = [];
 let onlyHot = false;
+let onlyNeedsMp3 = false;
+let srcFilter = 'all'; // 'all' | 'instagram' | 'youtube'
+let sortMode = localStorage.pinpickSoundSort || 'newest'; // newest | oldest | folder | source | title
 
 const el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text != null ? { textContent: text } : {});
 const APPLE = { origins: ['https://itunes.apple.com/*'] };
+const YOUTUBE = { origins: ['https://*.youtube.com/*', 'https://*.googlevideo.com/*', 'https://i.ytimg.com/*'] };
 let finder = false; // Song Finder is on
+let ytOn = false; // YouTube permission is on
+let collection = ''; // active collection name, if layout === 'collection'
 const clock = (ms) => `${Math.floor(Math.round(ms / 1000) / 60)}:${String(Math.round(ms / 1000) % 60).padStart(2, '0')}`;
 // The song in a sound: Instagram's own label, or the name you gave it. Null for a voice or an unnamed sound.
 const songIn = (s) => s.named || (s.kind === 'song' && s.title ? { title: s.title, artist: s.artist } : null);
@@ -22,6 +28,9 @@ player.volume = Number(localStorage.volume ?? 1);
 let heard = null; // { id, title, note }: what the player holds. The id is the sound's, plus "-preview" for a song.
 let waiting = ''; // the id of a reel being fetched
 let naming = null; // { id, text, failed, picks, fresh }: the row being named
+let vibing = null; // { id, text, fresh }: the row whose vibe/use-case note is being edited
+let ytPicker = null; // { id, query, status, results, error, savingId, where }: inline YouTube MP3 drawer
+let batch = null; // { stop, done, total, saved }: batch "Get missing MP3s" state
 const reelOf = new Map(); // sound id -> the address of a reel that uses it
 const reelsOf = (s) => s.from.map((f) => f.link).filter((link) => /\/p\//.test(link));
 
@@ -96,8 +105,8 @@ function paintPlayer() {
       : waiting === naming.id
         ? 'Loading the reel…'
         : on(naming.id)
-          ? 'Playing on repeat. Click Shazam in your toolbar, then type the song it finds.'
-          : 'Paused. Play it, click Shazam in your toolbar, then type the song it finds.';
+          ? 'Playing on repeat. Use macOS Shazam in your menu bar (or Open reel for the Shazam extension), then type the song or vibe below.'
+          : 'Paused. Play it and use macOS Shazam in your menu bar (or Open reel), then type the song or vibe below.';
   }
   $('player').hidden = !heard;
   document.body.classList.toggle('playing', !!heard);
@@ -129,14 +138,40 @@ document.addEventListener('visibilitychange', () => document.hidden && player.pa
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (naming) stopNaming();
+  else if (vibing) closeVibe();
+  else if (ytPicker) closeYtPicker();
   else stop();
 });
 
 const day = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const sourceOf = (s) => (s.source === 'youtube' ? 'youtube' : 'instagram');
+const sourceLabel = (s) => (sourceOf(s) === 'youtube' ? 'YouTube' : 'Instagram');
+const folderOf = (s) => (s.savedMp3 && s.savedMp3.folder) || (s.from && s.from[0] && s.from[0].folder) || 'Unsorted';
+const displayTitle = (s) => ((songIn(s) || s).title || 'Original audio').toLowerCase();
 
 function shown() {
   const q = $('find').value.trim().toLowerCase();
-  return sounds.filter((s) => (!onlyHot || s.trending) && (!q || [s.title, s.artist, s.named && `${s.named.title} ${s.named.artist}`, ...s.from.map((f) => `${f.file} ${f.handle}`)].join(' ').toLowerCase().includes(q)));
+  const list = sounds.filter((s) => {
+    if (onlyHot && !s.trending) return false;
+    if (srcFilter !== 'all' && sourceOf(s) !== srcFilter) return false;
+    if (onlyNeedsMp3 && (!songIn(s) || (s.savedMp3 && s.savedMp3.file))) return false;
+    if (!q) return true;
+    const hay = [
+      s.title,
+      s.artist,
+      s.vibe,
+      sourceLabel(s),
+      folderOf(s),
+      s.named && `${s.named.title} ${s.named.artist}`,
+      ...(s.from || []).map((f) => `${f.file} ${f.handle} ${f.folder || ''}`),
+    ]
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(q);
+  });
+  if (sortMode === 'oldest') return list.slice().sort((a, b) => (a.savedAt || 0) - (b.savedAt || 0));
+  if (sortMode === 'title') return list.slice().sort((a, b) => displayTitle(a).localeCompare(displayTitle(b)));
+  return list.slice().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
 }
 
 async function copy(button, text) {
@@ -175,6 +210,14 @@ function fullSong(s, song) {
     }
     if (m.price) link(`iTunes ${new Intl.NumberFormat(undefined, { style: 'currency', currency: m.currency || 'USD' }).format(m.price)}`, `${m.url}${m.url.includes('?') ? '&' : '?'}app=itunes`, 'Buy the full song in the iTunes Store');
   }
+  if (s.savedMp3 && s.savedMp3.file) {
+    add(el('span', 'saved-mp3', 'MP3 saved ✓'));
+    if (s.savedMp3.downloadId != null) {
+      const show = el('button', 'text', 'Show in Finder');
+      show.onclick = () => chrome.runtime.sendMessage({ type: 'pinpick:reveal', downloadId: s.savedMp3.downloadId, how: 'click' }).catch(() => {});
+      add(show);
+    }
+  }
   const q = encodeURIComponent([song.title, song.artist].filter(Boolean).join(' '));
   link('Spotify', `https://open.spotify.com/search/${q}`, 'Look for it on Spotify');
   link('Apple Music', m ? m.url : `https://music.apple.com/us/search?term=${q}`, m ? 'Open it on Apple Music' : 'Look for it on Apple Music');
@@ -207,7 +250,7 @@ async function setName(s, song) {
 let typing = null;
 function namePanel(s) {
   const box = el('form', 'naming');
-  const input = Object.assign(el('input'), { value: naming.text, placeholder: 'Song – Artist', autocomplete: 'off', spellcheck: false });
+  const input = Object.assign(el('input'), { value: naming.text, placeholder: 'Song – Artist, or a vibe (e.g. electronic digital vibe)', autocomplete: 'off', spellcheck: false });
   input.setAttribute('aria-label', 'Which song is it?');
   const saveWords = () => (input.value.trim() ? 'Save' : s.named ? 'Remove name' : 'No song found');
   input.oninput = () => {
@@ -232,6 +275,8 @@ function namePanel(s) {
   const hear = Object.assign(el('button'), { type: 'button' });
   Object.assign(hear.dataset, { play: s.id, words: 'Play|Pause' });
   hear.onclick = () => togglePlay(s);
+  const reelUrl = reelsOf(s)[0];
+  const openReel = reelUrl ? Object.assign(el('a', 'btn', 'Open reel'), { href: reelUrl, target: '_blank', rel: 'noreferrer', title: 'Open this reel on Instagram (for the Shazam browser extension)' }) : null;
   const cancel = Object.assign(el('button', '', 'Cancel'), { type: 'button', title: 'Close without changing anything (Esc)' });
   cancel.onclick = stopNaming;
   const picks = el('div', 'picks');
@@ -241,11 +286,271 @@ function namePanel(s) {
     picks.append(b);
   }
   const line = el('div', 'line');
-  line.append(input, save, hear, cancel);
+  line.append(input, save, hear, ...(openReel ? [openReel] : []), cancel);
   const say = el('div', 'say');
   say.setAttribute('aria-live', 'polite');
   box.append(say, line, ...(naming.picks.length ? [picks] : []));
   return box;
+}
+
+// ---- Vibe / mood note on any sound (e.g. "electronic digital vibe", "cinematic intro") ----
+function closeVibe() {
+  vibing = null;
+  paint();
+}
+function openVibe(s) {
+  naming = null;
+  ytPicker = null;
+  vibing = { id: s.id, text: s.vibe || '', fresh: true };
+  paint();
+}
+async function saveVibe(s, text) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  vibing = null;
+  await change(s.id, { vibe: clean || null });
+}
+function vibePanel(s) {
+  const form = el('form', 'vibebox');
+  const input = Object.assign(el('input'), {
+    value: vibing.text,
+    placeholder: 'Vibe or use case (e.g. electronic digital vibe, launch reel)',
+    autocomplete: 'off',
+    spellcheck: false,
+  });
+  input.setAttribute('aria-label', 'Vibe or mood note');
+  input.oninput = () => {
+    if (vibing && vibing.id === s.id) vibing.text = input.value;
+    save.textContent = input.value.trim() ? 'Save vibe' : s.vibe ? 'Clear vibe' : 'Done';
+  };
+  const save = Object.assign(el('button', 'btn primary', vibing.text.trim() ? 'Save vibe' : s.vibe ? 'Clear vibe' : 'Done'), { type: 'submit' });
+  const cancel = Object.assign(el('button', '', 'Cancel'), { type: 'button', title: 'Close (Esc)' });
+  cancel.onclick = closeVibe;
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    saveVibe(s, input.value);
+  };
+  form.append(input, save, cancel);
+  return form;
+}
+
+// ---- Inline YouTube full-song MP3 picker & batch saver ----
+function closeYtPicker() {
+  ytPicker = null;
+  paint();
+}
+async function openYtPicker(s, customQuery) {
+  const song = songIn(s);
+  if (!song) return;
+  naming = null;
+  const query = String(customQuery != null ? customQuery : [song.title, song.artist, 'official audio'].filter(Boolean).join(' ')).trim();
+  const mine = (ytPicker = {
+    id: s.id,
+    query,
+    status: 'loading',
+    results: [],
+    error: '',
+    savingId: '',
+    where: (ytPicker && ytPicker.where) || (collection ? 'collection' : 'songs'),
+  });
+  paint();
+  const res = await chrome.runtime
+    .sendMessage({
+      type: 'pinpick:yt-song-search',
+      query,
+      title: song.title,
+      artist: song.artist,
+      ms: s.match && !s.match.none ? s.match.ms : 0,
+    })
+    .catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
+  if (ytPicker !== mine) return;
+  if (!res || !res.ok) {
+    mine.status = 'error';
+    mine.error = (res && res.error) || 'Could not search YouTube';
+  } else {
+    mine.status = 'ready';
+    mine.results = res.results || [];
+  }
+  paint();
+}
+
+async function previewYtMatch(match) {
+  const playId = `yt-${match.id}`;
+  if (heard && heard.id === playId) {
+    if (player.paused) await resume();
+    else player.pause();
+    return;
+  }
+  stop();
+  waiting = playId;
+  paintPlayer();
+  const res = await chrome.runtime.sendMessage({ type: 'pinpick:yt-song-preview', videoId: match.id }).catch(() => null);
+  if (waiting !== playId) return;
+  waiting = '';
+  if (!res || !res.ok || !res.url) {
+    paintPlayer();
+    flash((res && res.error) || 'Could not preview that YouTube audio');
+    return;
+  }
+  await start({ id: playId, title: match.title, note: `${match.channel} · YouTube preview` }, res.url, false).catch(() => {
+    stop();
+    flash('Could not play that preview here');
+  });
+}
+
+async function saveYtMatch(s, match, where = 'songs') {
+  const song = songIn(s);
+  const m = s.match && !s.match.none ? s.match : null;
+  if (ytPicker && ytPicker.id === s.id) {
+    ytPicker.savingId = match.id;
+    paint();
+  }
+  const res = await chrome.runtime
+    .sendMessage({
+      type: 'pinpick:yt-song-save',
+      soundId: s.id,
+      videoId: match.id,
+      title: (song && song.title) || match.title,
+      artist: (song && song.artist) || match.channel,
+      album: (m && m.album) || '',
+      coverUrl: (m && m.cover) || '',
+      where,
+    })
+    .catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
+  if (ytPicker && ytPicker.id === s.id) ytPicker.savingId = '';
+  if (!res || !res.ok) {
+    flash((res && res.error) || 'Could not save that MP3');
+    paint();
+    return false;
+  }
+  flash(`Saved ${res.file} ✓`);
+  if (ytPicker && ytPicker.id === s.id) ytPicker = null;
+  await load();
+  return true;
+}
+
+function ytPanel(s) {
+  const box = el('div', 'ytbox');
+  const form = el('form', 'line');
+  const input = Object.assign(el('input'), { value: ytPicker.query, placeholder: 'Search YouTube for this song', autocomplete: 'off', spellcheck: false });
+  input.setAttribute('aria-label', 'YouTube search query');
+  input.oninput = () => {
+    if (ytPicker && ytPicker.id === s.id) ytPicker.query = input.value;
+  };
+  const go = Object.assign(el('button', 'btn', 'Search'), { type: 'submit' });
+  const close = Object.assign(el('button', '', 'Close'), { type: 'button', title: 'Close (Esc)' });
+  close.onclick = closeYtPicker;
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (input.value.trim()) openYtPicker(s, input.value.trim());
+  };
+  form.append(input, go, close);
+  box.append(form);
+
+  if (collection) {
+    const where = el('div', 'where');
+    where.append(el('span', '', 'Save into:'));
+    const mk = (key, label) => {
+      const b = el('button', '', label);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(ytPicker.where === key));
+      b.onclick = () => {
+        ytPicker.where = key;
+        paint();
+      };
+      return b;
+    };
+    where.append(mk('collection', collection), mk('songs', 'YouTube / Songs'));
+    box.append(where);
+  }
+
+  if (ytPicker.status === 'loading') {
+    box.append(el('div', 'yt-status', 'Searching YouTube for the best match…'));
+    return box;
+  }
+  if (ytPicker.status === 'error') {
+    box.append(el('div', 'yt-status', ytPicker.error));
+    return box;
+  }
+  if (!ytPicker.results.length) {
+    box.append(el('div', 'yt-status', 'No matching videos found. Try adjusting the search above.'));
+    return box;
+  }
+
+  const list = el('div', 'ytlist');
+  for (const r of ytPicker.results) {
+    const rowEl = el('div', 'ytrow');
+    const img = Object.assign(el('img'), { src: r.thumb || `https://i.ytimg.com/vi/${r.id}/mqdefault.jpg`, alt: '' });
+    const meta = el('div', 'meta');
+    meta.append(el('div', 'yt-title', r.title), el('div', 'yt-by', r.channel));
+    const play = el('button', 'round');
+    play.type = 'button';
+    play.dataset.play = `yt-${r.id}`;
+    play.onclick = () => previewYtMatch(r);
+    const save = el('button', 'btn primary', ytPicker.savingId === r.id ? 'Saving…' : 'Save MP3');
+    save.type = 'button';
+    save.disabled = !!ytPicker.savingId;
+    save.onclick = () => saveYtMatch(s, r, ytPicker.where);
+    rowEl.append(img, meta);
+    if (r.length) rowEl.append(el('span', 'dur', r.length));
+    rowEl.append(play, save);
+    list.append(rowEl);
+  }
+  box.append(list);
+  return box;
+}
+
+function unsavedSongs() {
+  return shown().filter((s) => songIn(s) && !(s.savedMp3 && s.savedMp3.file));
+}
+
+function paintBatch() {
+  const b = $('batchMp3');
+  if (!b) return;
+  if (batch) {
+    b.hidden = false;
+    b.classList.add('batch-stop');
+    b.textContent = `Stop (${batch.done}/${batch.total})`;
+    b.title = 'Stop downloading full songs';
+    return;
+  }
+  b.classList.remove('batch-stop');
+  const todo = unsavedSongs();
+  b.hidden = !ytOn || !todo.length;
+  b.textContent = `Get ${todo.length} MP3${todo.length === 1 ? '' : 's'}`;
+  b.title = 'Find the top YouTube match for each unsaved song and save it as MP3';
+}
+
+async function runBatchMp3() {
+  if (batch) {
+    batch.stop = true;
+    flash('Stopping after this song…');
+    return;
+  }
+  const todo = unsavedSongs();
+  if (!todo.length) return;
+  batch = { stop: false, done: 0, total: todo.length, saved: 0 };
+  paintBatch();
+  const where = collection ? 'collection' : 'songs';
+  for (const s of todo) {
+    if (batch.stop) break;
+    const song = songIn(s);
+    const query = [song.title, song.artist, 'official audio'].filter(Boolean).join(' ');
+    const found = await chrome.runtime
+      .sendMessage({ type: 'pinpick:yt-song-search', query, title: song.title, artist: song.artist, ms: s.match && !s.match.none ? s.match.ms : 0 })
+      .catch(() => null);
+    if (batch.stop) break;
+    const top = found && found.ok && found.results && found.results[0];
+    if (top) {
+      const ok = await saveYtMatch(s, top, where);
+      if (ok) batch.saved++;
+    }
+    batch.done++;
+    paintBatch();
+  }
+  const doneMsg = batch.stop ? `Stopped · saved ${batch.saved} MP3${batch.saved === 1 ? '' : 's'}` : `Saved ${batch.saved} of ${batch.total} MP3${batch.total === 1 ? '' : 's'} ✓`;
+  batch = null;
+  paintBatch();
+  flash(doneMsg);
 }
 
 // ---- Song Finder: look up every named song once ----
@@ -303,14 +608,27 @@ function row(s) {
   const song = songIn(s);
   title.append(el('span', '', song ? song.title : s.title || 'Original audio'));
   if (s.trending) Object.assign(title.appendChild(el('span', 'hot', 'Trending')), { title: `Instagram marked it as trending when you saved it, ${day(s.savedAt)}` });
+  if (sourceOf(s) === 'youtube') title.append(el('span', 'src-tag', 'YouTube'));
+  if (s.vibe) {
+    const vb = el('button', 'vibe', s.vibe);
+    vb.type = 'button';
+    vb.title = 'Edit vibe note';
+    vb.onclick = () => (vibing && vibing.id === s.id ? closeVibe() : openVibe(s));
+    title.append(vb);
+  }
   what.append(title, el('div', 'by', (s.named ? [s.named.artist, `in @${s.artist}'s original audio`] : [s.kind === 'original' && s.artist ? `@${s.artist}` : s.artist, s.kind === 'original' ? 'original audio' : '', s.noSong ? 'no song found' : '']).filter(Boolean).join(' · ')));
   const [last] = s.from;
   if (last) {
     const whole = last.link === s.url; // saved from the sound's own page
     const from = el('div', 'from used');
-    from.append(el('span', '', whole ? 'Saved in full as ' : 'Used in '));
-    from.append(Object.assign(el('a', '', last.file), { href: last.link, target: '_blank', rel: 'noreferrer', title: whole ? 'Open the sound on Instagram' : 'Open the post on Instagram' }));
-    from.append(el('span', '', `${s.from.length > 1 ? ` and ${s.from.length - 1} more` : ''} · ${day(s.savedAt)}`));
+    const inDir = last.folder ? ` in ${last.folder}` : '';
+    from.append(el('span', '', sourceOf(s) === 'youtube' ? 'Saved as ' : whole ? 'Saved in full as ' : 'Used in '));
+    from.append(Object.assign(el('a', '', last.file), { href: last.link, target: '_blank', rel: 'noreferrer', title: sourceOf(s) === 'youtube' ? 'Open on YouTube' : whole ? 'Open the sound on Instagram' : 'Open the post on Instagram' }));
+    from.append(el('span', '', `${s.from.length > 1 ? ` and ${s.from.length - 1} more` : ''}${inDir} · ${day(s.savedAt)} · `));
+    const vibeBtn = el('button', 'vibe-add', s.vibe ? 'Edit vibe' : '+ Vibe');
+    vibeBtn.type = 'button';
+    vibeBtn.onclick = () => (vibing && vibing.id === s.id ? closeVibe() : openVibe(s));
+    from.append(vibeBtn);
     what.append(from);
   }
   const acts = el('div', 'acts');
@@ -330,8 +648,24 @@ function row(s) {
     name.onclick = () => (naming && naming.id === s.id ? stopNaming() : startNaming(s));
     acts.append(name);
   }
-  if (song) acts.append(Object.assign(el('a', 'btn', 'YouTube'), { href: youtube(song), target: '_blank', rel: 'noreferrer', title: `Search YouTube for “${[song.title, song.artist].filter(Boolean).join(' ')}”` }));
-  acts.append(copyBtn, Object.assign(el('a', 'btn primary', 'Open'), { href: s.url, target: '_blank', rel: 'noreferrer' }), remove);
+  if (song) {
+    if (ytOn) {
+      const get = el('button', s.savedMp3 ? '' : 'btn primary', s.savedMp3 ? 'Get another MP3' : 'Get MP3');
+      get.title = 'Find this full song on YouTube and save as MP3';
+      get.setAttribute('aria-expanded', String(!!ytPicker && ytPicker.id === s.id));
+      get.onclick = () => (ytPicker && ytPicker.id === s.id ? closeYtPicker() : openYtPicker(s));
+      acts.append(get);
+    }
+    const ytLink = Object.assign(el('a', 'btn', 'YouTube'), { href: youtube(song), target: '_blank', rel: 'noreferrer', title: `Search YouTube for “${[song.title, song.artist].filter(Boolean).join(' ')}”` });
+    if (ytOn) {
+      ytLink.onclick = (e) => {
+        e.preventDefault();
+        chrome.runtime.sendMessage({ type: 'pinpick:yt-handoff', url: youtube(song), format: 'mp3' }).catch(() => window.open(youtube(song), '_blank'));
+      };
+    }
+    acts.append(ytLink);
+  }
+  acts.append(copyBtn, Object.assign(el('a', 'btn' + (song && ytOn && !s.savedMp3 ? '' : ' primary'), 'Open'), { href: s.url, target: '_blank', rel: 'noreferrer' }), remove);
   if (reelsOf(s).length) {
     const b = el('button', 'round');
     b.dataset.play = s.id;
@@ -342,31 +676,122 @@ function row(s) {
   if (song) li.append(fullSong(s, song));
   li.classList.toggle('plays', !!reelsOf(s).length);
   if (naming && naming.id === s.id) li.append(namePanel(s));
+  if (vibing && vibing.id === s.id) li.append(vibePanel(s));
+  if (ytPicker && ytPicker.id === s.id) li.append(ytPanel(s));
+  li.dataset.soundId = s.id;
   return li;
+}
+
+function groupedNodes(now) {
+  if (sortMode !== 'folder' && sortMode !== 'source') return now.map(row);
+  const groups = new Map();
+  for (const s of now) {
+    const key = sortMode === 'folder' ? folderOf(s) : sourceLabel(s);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(s);
+  }
+  const nodes = [];
+  for (const [label, items] of groups) {
+    const head = el('li', 'sec-head');
+    head.append(el('span', '', label), el('span', '', `${items.length} sound${items.length === 1 ? '' : 's'}`));
+    nodes.push(head, ...items.map(row));
+  }
+  return nodes;
 }
 
 function paint() {
   const now = shown();
   $('tools').hidden = $('finderNote').hidden = !sounds.length;
+  const hasYt = ytOn || sounds.some((s) => sourceOf(s) === 'youtube');
+  $('subtools').hidden = !sounds.length || !hasYt;
+  $('needsMp3').hidden = !ytOn;
+  $('needsMp3').setAttribute('aria-pressed', String(onlyNeedsMp3));
+  $('sort').value = sortMode;
+  $('srcSeg').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.src === srcFilter)));
   $('list').hidden = !now.length;
-  const typingNow = document.activeElement && document.activeElement.closest('.naming') && document.activeElement.selectionStart;
-  $('list').replaceChildren(...now.map(row));
+  const activeEl = document.activeElement;
+  const typingNaming = activeEl && activeEl.closest('.naming') && activeEl.selectionStart;
+  const typingVibe = activeEl && activeEl.closest('.vibebox') && activeEl.tagName === 'INPUT' && activeEl.selectionStart;
+  const typingYt = activeEl && activeEl.closest('.ytbox') && activeEl.tagName === 'INPUT' && activeEl.selectionStart;
+  $('list').replaceChildren(...groupedNodes(now));
   const field = $('list').querySelector('.naming input');
-  if (field && (typingNow != null || naming.fresh)) {
+  if (field && (typingNaming != null || naming.fresh)) {
     naming.fresh = false;
     field.focus();
-    if (typingNow != null) field.setSelectionRange(typingNow, typingNow);
+    if (typingNaming != null) field.setSelectionRange(typingNaming, typingNaming);
+  }
+  const vField = $('list').querySelector('.vibebox input');
+  if (vField && (typingVibe != null || (vibing && vibing.fresh))) {
+    if (vibing) vibing.fresh = false;
+    vField.focus();
+    if (typingVibe != null) vField.setSelectionRange(typingVibe, typingVibe);
+  }
+  const ytField = $('list').querySelector('.ytbox input');
+  if (ytField && typingYt != null) {
+    ytField.focus();
+    ytField.setSelectionRange(typingYt, typingYt);
   }
   paintPlayer();
+  paintBatch();
+  if (ytOn && sounds.length) {
+    const namedTotal = sounds.filter((s) => songIn(s)).length;
+    const savedTotal = sounds.filter((s) => s.savedMp3 && s.savedMp3.file).length;
+    const tracker = namedTotal ? ` · Full MP3s: ${savedTotal} of ${namedTotal} saved.` : '';
+    const base = finder
+      ? "Song Finder is on: Pinpick looks up each song's title and artist in Apple's catalog."
+      : "Turn on Song Finder to get each song's length, a preview and a link to buy it. Pinpick sends song titles and artists to Apple's song search.";
+    $('finderNote').textContent = base + tracker;
+  }
   $('empty').hidden = !!now.length;
   $('empty').textContent = sounds.length ? 'No sounds match.' : 'Nothing here yet. Save a reel from Instagram, and the sound it uses shows up here with a link.';
 }
 
+async function refreshYouTubeState() {
+  ytOn = await chrome.permissions.contains(YOUTUBE).catch(() => false);
+  const { pinpickSettings: st = {} } = await chrome.storage.local.get('pinpickSettings');
+  collection = st.layout === 'collection' ? String(st.collection || '').trim() : '';
+}
+
+function openHashSong() {
+  const m = location.hash.match(/^#get=(.+)$/);
+  if (!m || !ytOn) return;
+  const id = decodeURIComponent(m[1]);
+  const s = sounds.find((x) => x.id === id);
+  if (!s || !songIn(s)) return;
+  history.replaceState(null, '', location.pathname);
+  openYtPicker(s);
+  requestAnimationFrame(() => {
+    const li = $('list').querySelector(`[data-sound-id="${CSS.escape(id)}"]`);
+    if (li) li.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
 async function load() {
+  await refreshYouTubeState();
   sounds = (await chrome.storage.local.get('pinpickSounds')).pinpickSounds || [];
   paint();
+  openHashSong();
   findSongs();
 }
+$('batchMp3').addEventListener('click', runBatchMp3);
+$('sort').addEventListener('change', () => {
+  sortMode = $('sort').value;
+  localStorage.pinpickSoundSort = sortMode;
+  paint();
+});
+$('srcSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-src]');
+  if (!b) return;
+  srcFilter = b.dataset.src;
+  paint();
+});
+$('needsMp3').addEventListener('click', () => {
+  onlyNeedsMp3 = !onlyNeedsMp3;
+  paint();
+});
+window.addEventListener('hashchange', openHashSong);
+chrome.permissions.onAdded.addListener(load);
+chrome.permissions.onRemoved.addListener(load);
 $('finder').addEventListener('click', async () => {
   await (finder ? chrome.permissions.remove(APPLE) : chrome.permissions.request(APPLE)).catch(() => {});
   await paintFinder();
@@ -382,10 +807,10 @@ $('copyAll').addEventListener('click', () => copy($('copyAll'), shown().map((s) 
 $('csv').addEventListener('click', () => {
   // A leading = + - or @ would run as a formula in a spreadsheet.
   const cell = (v) => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
-  const lines = [['Sound', 'Artist', 'Full length', 'Trending', 'YouTube search', 'Audio link', 'File', 'Post', 'Saved'], ...shown().flatMap((s) => s.from.map((f) => [(songIn(s) || s).title, (songIn(s) || s).artist, s.match && s.match.ms ? clock(s.match.ms) : '', s.trending ? 'yes' : '', songIn(s) ? youtube(songIn(s)) : '', s.url, f.file, f.link, new Date(f.at).toISOString().slice(0, 10)]))];
+  const lines = [['Sound', 'Artist', 'Vibe', 'Source', 'Folder', 'Full length', 'Trending', 'YouTube search', 'Audio link', 'File', 'Post', 'Saved'], ...shown().flatMap((s) => s.from.map((f) => [(songIn(s) || s).title, (songIn(s) || s).artist, s.vibe || '', sourceLabel(s), f.folder || folderOf(s), s.match && s.match.ms ? clock(s.match.ms) : '', s.trending ? 'yes' : '', songIn(s) ? youtube(songIn(s)) : '', s.url, f.file, f.link, new Date(f.at).toISOString().slice(0, 10)]))];
   const a = Object.assign(document.createElement('a'), { download: 'Instagram sounds.csv', href: URL.createObjectURL(new Blob(['\ufeff' + lines.map((l) => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv' })) });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 });
-chrome.storage.onChanged.addListener((c, area) => area === 'local' && c.pinpickSounds && load());
+chrome.storage.onChanged.addListener((c, area) => area === 'local' && (c.pinpickSounds || c.pinpickSettings) && load());
 paintFinder().then(load);

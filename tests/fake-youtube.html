@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>fixture - YouTube</title>
+<style>
+  body { margin: 0; font: 14px sans-serif; background: #111; color: #eee; }
+  ytd-video-renderer, yt-lockup-view-model, ytd-shorts-lockup-view-model, ytd-playlist-video-renderer, ytd-playlist-renderer, ytd-ad-slot-renderer { display: block; width: 360px; margin: 14px; }
+  ytd-thumbnail, yt-thumbnail-view-model, yt-image { display: block; width: 320px; height: 180px; }
+  img { display: block; width: 320px; height: 180px; object-fit: cover; }
+  h3 { margin: 6px 0; }
+  ytd-watch-metadata { display: block; margin: 14px; }
+</style>
+
+<ytd-watch-metadata>
+  <h1><yt-formatted-string>Watch fixture title</yt-formatted-string></h1>
+  <div id="channel-name"><a href="/@fixture">Fixture channel</a></div>
+</ytd-watch-metadata>
+
+<ytd-video-renderer id="normal">
+  <ytd-thumbnail><a id="thumbnail" href="/watch?v=AAAAAAAAAAA"><yt-image><img src="https://i.ytimg.com/vi/AAAAAAAAAAA/hqdefault.jpg" alt=""></yt-image></a></ytd-thumbnail>
+  <h3><a id="video-title" title="Normal fixture video" href="/watch?v=AAAAAAAAAAA">Normal fixture video</a></h3>
+  <ytd-channel-name><a href="/@normal">Normal channel</a></ytd-channel-name>
+</ytd-video-renderer>
+
+<yt-lockup-view-model id="lockup">
+  <a class="ytLockupViewModelContentImage" href="/watch?v=BBBBBBBBBBB&list=RDmix"><yt-thumbnail-view-model><img src="https://i.ytimg.com/vi/BBBBBBBBBBB/hqdefault.jpg" alt=""></yt-thumbnail-view-model></a>
+  <h3 class="ytLockupMetadataViewModelHeadingReset" title="Lockup fixture video"><a class="ytLockupMetadataViewModelTitle" href="/watch?v=BBBBBBBBBBB" aria-label="Lockup fixture video 3 minutes, 34 seconds">Lockup fixture video</a></h3>
+  <span class="ytContentMetadataViewModelMetadataText">Lockup channel</span>
+  <span class="ytContentMetadataViewModelMetadataText">12K</span>
+</yt-lockup-view-model>
+
+<ytd-shorts-lockup-view-model id="short">
+  <a href="/shorts/CCCCCCCCCCC"><yt-thumbnail-view-model><img src="https://i.ytimg.com/vi/CCCCCCCCCCC/hqdefault.jpg" alt=""></yt-thumbnail-view-model></a>
+  <h3 title="Short fixture video"><a href="/shorts/CCCCCCCCCCC">Short fixture video</a></h3>
+</ytd-shorts-lockup-view-model>
+
+<ytd-playlist-video-renderer id="playlist-row">
+  <ytd-thumbnail><a id="thumbnail" href="/watch?v=DDDDDDDDDDD&list=PLfixture"><img src="https://i.ytimg.com/vi/DDDDDDDDDDD/hqdefault.jpg" alt=""></ytd-thumbnail>
+  <h3><a id="video-title" title="Playlist row fixture" href="/watch?v=DDDDDDDDDDD&list=PLfixture">Playlist row fixture</a></h3>
+</ytd-playlist-video-renderer>
+
+<ytd-ad-slot-renderer id="ad">
+  <ytd-video-renderer><ytd-thumbnail><a id="thumbnail" href="/watch?v=EEEEEEEEEEE"><img src="https://i.ytimg.com/vi/EEEEEEEEEEE/hqdefault.jpg" alt=""></ytd-thumbnail><h3><a id="video-title" href="/watch?v=EEEEEEEEEEE">Ad video</a></h3></ytd-video-renderer>
+</ytd-ad-slot-renderer>
+
+<ytd-video-renderer id="sponsored">
+  <ytd-badge-supported-renderer><span class="badge">Ad</span></ytd-badge-supported-renderer>
+  <ytd-thumbnail><a id="thumbnail" href="/watch?v=GGGGGGGGGGG"><img src="https://i.ytimg.com/vi/GGGGGGGGGGG/hqdefault.jpg" alt=""></ytd-thumbnail>
+  <h3><a id="video-title" href="/watch?v=GGGGGGGGGGG">Sponsored video</a></h3>
+</ytd-video-renderer>
+
+<yt-lockup-view-model id="mix">
+  <a class="ytLockupViewModelContentImage" href="/watch?v=FFFFFFFFFFF&list=RDmix"><yt-collection-thumbnail-view-model><yt-thumbnail-view-model><img src="https://i.ytimg.com/vi/FFFFFFFFFFF/hqdefault.jpg" alt=""></yt-thumbnail-view-model></yt-collection-thumbnail-view-model></a>
+  <h3 title="Mix fixture"><a class="ytLockupMetadataViewModelTitle" href="/watch?v=FFFFFFFFFFF">Mix fixture</a></h3>
+  <span class="ytBadgeShapeText">Mix</span>
+</yt-lockup-view-model>
+
+<ytd-playlist-renderer id="playlist">
+  <ytd-thumbnail><a id="thumbnail" href="/playlist?list=PLfixture"><img src="https://i.ytimg.com/vi/HHHHHHHHHHH/hqdefault.jpg" alt=""></ytd-thumbnail>
+  <h3><a href="/playlist?list=PLfixture">Playlist fixture</a></h3>
+</ytd-playlist-renderer>

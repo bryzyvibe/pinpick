@@ -10,10 +10,8 @@ The owner is a designer who gathers inspiration across many tabs at once. So spe
 
 ## Where things stand (23 December 2026)
 
-- `main` is **1.17.0**, which is also the latest GitHub release. Everything in it is tested.
-- Branch `feat/youtubedown` has **uncommitted work for 1.18.0**, a YouTube downloader: `sites/youtube.js`, `sites/youtube-formats.js`, `vendor/`, and edits to 13 existing files, including the README and changelog.
-  - The author of this guide didn't write, review or test it, and had declined to build it because YouTube's terms don't allow such downloads. It has no suite in `tests/`. The existing suites still pass with it in the tree.
-  - It hasn't been installed or released. Don't commit, discard or ship it without asking the owner. Run `git status` before you start, and keep unrelated work out of those changes.
+- `main` is **1.18.5**, which is also the latest GitHub release.
+- It adds the YouTube downloader (MP4 up to 4K or MP3 up to 320 kbps with ID3 tags and cover art, parallel Range chunking, and automatic player client fallback), the Instagram → YouTube full-song MP3 workflow on the Sounds page (inline **Get MP3** drawer, batch **Get missing MP3s**, sorting/grouping by folder or source, **Needs MP3** filter, and searchable **Vibe** notes), **Backup & transfer** in Settings, and Dia/Instagram UI fixes.
 - The rest of this guide describes 1.17.0.
 
 Update this section whenever a version ships or a branch changes.
@@ -162,7 +160,6 @@ Think iOS Photos: calm, quick and native-looking. Reuse what's here before inven
 - **Only act on what the user picks.** No crawling or auto-scrolling. On X and Instagram, use what the open tab has loaded or a public page. Never like, repost, follow, bookmark or post. Saving to a Pinterest board the user chose is the one exception.
 - **Never handle passwords, cookies or tokens**, and never sign in for the user.
 - **No server, analytics or tracking.** If a feature contacts a new address, make it optional and update Privacy in the README.
-- **Licensed songs aren't downloaded in full.** Link to where they can be played or bought.
 - **Never disguise a test browser**, and never test in the user's own browsers.
 - **This repo is public.** No personal details, local paths or account names in code, tests, commits or screenshots.
 - **Ask before** pushing, merging, publishing a release or adding a dependency.

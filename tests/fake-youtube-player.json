@@ -1,0 +1,78 @@
+{
+  "playabilityStatus": { "status": "OK" },
+  "videoDetails": {
+    "videoId": "AAAAAAAAAAA",
+    "title": "Fixture player title",
+    "author": "Fixture Author",
+    "lengthSeconds": "4",
+    "isLiveContent": false
+  },
+  "streamingData": {
+    "formats": [
+      {
+        "itag": 18,
+        "url": "https://media.example/fixture-360.mp4",
+        "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+        "bitrate": 300000,
+        "height": 360,
+        "qualityLabel": "360p"
+      }
+    ],
+    "adaptiveFormats": [
+      {
+        "itag": 401,
+        "url": "https://media.example/fixture-2160.mp4",
+        "mimeType": "video/mp4; codecs=\"av01.0.12M.08\"",
+        "bitrate": 17000000,
+        "height": 2160,
+        "qualityLabel": "2160p"
+      },
+      {
+        "itag": 137,
+        "url": "https://media.example/fixture-1080.mp4",
+        "mimeType": "video/mp4; codecs=\"avc1.640028\"",
+        "bitrate": 4000000,
+        "height": 1080,
+        "qualityLabel": "1080p"
+      },
+      {
+        "itag": 136,
+        "url": "https://media.example/fixture-720.mp4",
+        "mimeType": "video/mp4; codecs=\"avc1.4D401F\"",
+        "bitrate": 1000000,
+        "height": 720,
+        "qualityLabel": "720p"
+      },
+      {
+        "itag": 135,
+        "url": "https://media.example/fixture-480.mp4",
+        "mimeType": "video/mp4; codecs=\"avc1.4D401E\"",
+        "bitrate": 650000,
+        "height": 480,
+        "qualityLabel": "480p"
+      },
+      {
+        "itag": 134,
+        "url": "https://media.example/fixture-360-adaptive.mp4",
+        "mimeType": "video/mp4; codecs=\"avc1.4D401E\"",
+        "bitrate": 400000,
+        "height": 360,
+        "qualityLabel": "360p"
+      },
+      {
+        "itag": 140,
+        "url": "https://media.example/fixture-audio.m4a",
+        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+        "bitrate": 130000,
+        "audioSampleRate": "44100"
+      },
+      {
+        "itag": 251,
+        "url": "https://media.example/fixture-audio.webm",
+        "mimeType": "audio/webm; codecs=\"opus\"",
+        "bitrate": 140000,
+        "audioSampleRate": "48000"
+      }
+    ]
+  }
+}

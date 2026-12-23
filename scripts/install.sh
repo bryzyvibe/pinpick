@@ -18,7 +18,7 @@ while IFS= read -r dir || [ -n "$dir" ]; do
   fi
   old=$(version_of "$dir")
   # The manifest goes last: a new version number there tells Pinpick everything else is ready.
-  rsync -a ./*.js ./*.html icons sites LICENSE "$dir/"
+  rsync -a ./*.js ./*.html icons sites vendor LICENSE "$dir/"
   cp manifest.json "$dir/manifest.json"
   rm -f "$dir/page-probe.js" "$dir/boards.js" # moved to sites/ in 1.11
   if [ "$old" = "$version" ]; then echo "$dir: $version again (reload it on the extensions page)"

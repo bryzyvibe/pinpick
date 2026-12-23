@@ -27,7 +27,7 @@
   const STORE_KEY = 'pinpickTray';
   const TOPIC_KEY = 'pinpick:topic';
 
-  const SITE_NAMES = { pinterest: 'Pinterest', x: 'X', instagram: 'Instagram' };
+  const SITE_NAMES = { pinterest: 'Pinterest', x: 'X', instagram: 'Instagram', youtube: 'YouTube' };
   const siteOf = (it) => it.site || 'pinterest'; // picks from before other sites were added
 
   const state = {
@@ -58,8 +58,8 @@
     .pinpick-mark svg { width: 14px; height: 14px; opacity: 0; transform: scale(.4);
       transition: opacity .14s ease, transform .22s cubic-bezier(.2,.9,.3,1.5); }
     .pinpick-open { right: 8px; bottom: 8px; height: 26px; padding: 0 10px 0 8px; border-radius: 999px;
-      display: none; align-items: center; gap: 4px; border: 1px solid rgba(255,255,255,.14);
-      background: rgba(22,22,24,.72); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+      display: none; align-items: center; gap: 4px; border: 1px solid rgba(255,255,255,.16);
+      background: rgba(20,20,22,.84);
       color: #fff; font: 600 11.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
       cursor: pointer; opacity: 0; transition: opacity .15s ease, background-color .15s ease; }
     .pinpick-open svg { width: 13px; height: 13px; }
@@ -75,7 +75,7 @@
     html.pinpick-on [${SEL_ATTR}] .pinpick-veil { opacity: 1; }
     .pinpick-sound { position: absolute !important; z-index: 40 !important; pointer-events: none !important; left: 8px; top: 10px; max-width: calc(100% - 56px);
       display: none; align-items: center; gap: 5px; height: 26px; padding: 0 10px 0 8px; border-radius: 999px; box-sizing: border-box;
-      background: rgba(22,22,24,.72); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,.14);
+      background: rgba(20,20,22,.84); border: 1px solid rgba(255,255,255,.16);
       color: #fff; font: 600 11.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
     .pinpick-sound span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
     .pinpick-sound svg { width: 12px; height: 12px; flex: none; }
@@ -170,7 +170,7 @@
     if (!tile.querySelector('.pinpick-mark')) {
       const media = mainMedia(tile);
       if (media) {
-        const box = mediaBox(media, tile);
+        const box = S.boxFor ? S.boxFor(media, tile) : mediaBox(media, tile);
         if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
         const veil = document.createElement('div');
         veil.className = 'pinpick-veil';
@@ -218,21 +218,44 @@
     return tiles;
   }
 
+  function undecorate(tile) {
+    tile.removeAttribute(ID_ATTR);
+    tile.removeAttribute(SEL_ATTR);
+    tile.querySelectorAll('.pinpick-veil, .pinpick-mark, .pinpick-open, .pinpick-sound').forEach((el) => el.remove());
+  }
+
   function scan() {
-    findTiles().forEach(decorate);
+    const live = findTiles();
+    // Clean up recycled/virtualized tiles (e.g. Instagram grids) whose media was unmounted.
+    document.querySelectorAll(`[${ID_ATTR}]`).forEach((tile) => {
+      if (!live.has(tile)) undecorate(tile);
+    });
+    live.forEach(decorate);
   }
 
   let scanTimer = null;
-  function scheduleScan() {
+  const isOwnNode = (n) =>
+    n && n.nodeType === 1 && (n === host || host.contains(n) || (n.classList && [...n.classList].some((c) => c.startsWith('pinpick-'))));
+  function scheduleScan(records) {
     if (!state.active || scanTimer) return;
+    // Ignore mutations caused by Pinpick's own badges, previews or toolbar.
+    if (
+      Array.isArray(records) &&
+      records.every((r) => isOwnNode(r.target) || ([...r.addedNodes, ...r.removedNodes].length > 0 && [...r.addedNodes, ...r.removedNodes].every(isOwnNode)))
+    ) {
+      return;
+    }
     scanTimer = setTimeout(() => {
       scanTimer = null;
       if (state.active) scan();
-    }, 120);
+    }, 200);
   }
 
   // Sites keep adding, recycling and swapping media (image -> video) as you scroll.
-  new MutationObserver(scheduleScan).observe(document.documentElement, { childList: true, subtree: true });
+  const observer = new MutationObserver(scheduleScan);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  const onScrollScan = () => scheduleScan();
+  window.addEventListener('scroll', onScrollScan, { passive: true });
 
   // ---------------------------------------------------------------------------
   // The tray (persisted, shared by all tabs and sites)
@@ -375,7 +398,7 @@
   function startPreview(tile) {
     if (preview && preview.tile === tile) return;
     stopPreview();
-    if (!S.isVideo(tile)) return;
+    if (!S.isVideo(tile) || S.noPreview) return;
     const token = { tile, video: null, timer: null, askedWorker: false };
     preview = token;
     // A tiny pause so sweeping the mouse across the grid doesn't start a download per tile.
@@ -572,6 +595,14 @@
         closeTPop();
         return;
       }
+      // This listener runs in capture phase, before the menu's own Escape handler. Close the
+      // format menu here, not select mode, and put focus back on its button.
+      if (e.key === 'Escape' && fpopOpen()) {
+        swallow(e);
+        closeFPop();
+        btn.fmt.focus({ preventScroll: true });
+        return;
+      }
       if (typing || !state.active) return;
       if (e.key === 'Escape') {
         swallow(e);
@@ -599,15 +630,17 @@
     <style>
       :host { all: initial; }
       * { box-sizing: border-box; }
-      .wrap { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+      .wrap { position: fixed; left: 50%; bottom: 22px; transform: translate3d(-50%, 0, 0);
+        isolation: isolate; backface-visibility: hidden; contain: layout style;
         font: 500 13px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
         color: #f5f5f7; -webkit-font-smoothing: antialiased; letter-spacing: -0.01em; }
       .bar { position: relative; overflow: hidden; display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 999px;
-        background: rgba(24, 24, 27, .74);
+        isolation: isolate; transform: translateZ(0); backface-visibility: hidden;
+        background: rgba(24, 24, 27, .78);
         -webkit-backdrop-filter: blur(28px) saturate(1.7); backdrop-filter: blur(28px) saturate(1.7);
         border: 1px solid rgba(255,255,255,.10);
         box-shadow: 0 14px 44px rgba(0,0,0,.34), 0 2px 8px rgba(0,0,0,.2), inset 0 1px 0 rgba(255,255,255,.07); }
-      .bar > :not(.fill) { position: relative; z-index: 1; }
+      .bar > :not(.fill) { position: relative; z-index: 2; transform: translateZ(0); }
 
       /* Progress: a soft fill that sweeps across the whole pill */
       .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; z-index: 0; pointer-events: none; opacity: 0;
@@ -683,6 +716,23 @@
       .dest.on:hover { background: #22364F; }
       .dest.on .pin { color: #64D2FF; }
       .dest.on:disabled, .dest.on:disabled:hover { background: #1A2230; color: rgba(255,255,255,.6); }
+      .fmt { padding: 0 10px 0 11px; gap: 6px; color: rgba(255,255,255,.6); max-width: 156px; }
+      .fmt .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .fmt .chev { width: 12px; height: 12px; opacity: .6; }
+      .fmt.on, .fmt[aria-expanded="true"] { color: #fff; background: #1B2B40; box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+      .fmt.on:hover, .fmt[aria-expanded="true"]:hover { background: #22364F; }
+      .fmt.on .pin { color: #64D2FF; }
+      .fmt:disabled { cursor: default; transform: none; color: rgba(255,255,255,.45); }
+      .fmt:disabled:hover { background: transparent; }
+      .fpop { width: 328px; max-height: min(540px, 80vh); }
+      .fpop .seg { margin-bottom: 2px; }
+      .fsec .pop-label { padding-top: 12px; }
+      .fquals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 0 2px; }
+      .fquals button { height: 32px; padding: 0 4px; justify-content: center; border-radius: 9px; font-size: 12px;
+        background: rgba(255,255,255,.07); color: rgba(255,255,255,.72); }
+      .fquals button:hover { color: #fff; background: rgba(255,255,255,.12); }
+      .fquals button.sel { color: #fff; background: #0A84FF; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+      .fquals button.sel:hover { background: #2B95FF; }
       .row.coll .thumb { background: rgba(100,210,255,.14); color: #64D2FF; }
       .pop { position: absolute; right: 0; bottom: calc(100% + 10px); width: 304px; max-height: min(420px, 70vh);
         display: flex; flex-direction: column; padding: 8px; border-radius: 18px;
@@ -797,6 +847,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
         </button>
         <button data-act="sounds" class="icon" hidden title="Sounds from your saved reels" aria-label="Sounds from your saved reels">${NOTE_SVG}</button>
+        <button data-act="fullsong" hidden title="Find and save the full song as MP3 on YouTube">${NOTE_SVG}<span>Get full song</span></button>
         <button data-act="reveal" class="reveal" hidden title="Show the files in Finder">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           <span class="rlabel">Show in Finder</span>
@@ -804,6 +855,11 @@
         <button data-act="dest" class="board dest" hidden title="Where these picks go" aria-haspopup="dialog">
           <svg class="pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           <span class="bname">Pins</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14l5-5 5 5"/></svg>
+        </button>
+        <button data-act="format" class="fmt" hidden title="Save YouTube videos as MP4 or MP3" aria-haspopup="dialog">
+          <svg class="pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.2l5.2 2.8-5.2 2.8z"/></svg>
+          <span class="fname">MP4 Max</span>
           <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14l5-5 5 5"/></svg>
         </button>
         <button data-act="board" class="board" hidden title="Also save your picks to a Pinterest board" aria-haspopup="dialog">
@@ -849,6 +905,20 @@
         <div class="seg places" role="group" aria-label="Location"></div>
         <div class="cnote"></div>
       </div>
+      <div class="pop fpop" hidden role="dialog" aria-label="Save YouTube videos as">
+        <div class="pop-head">Save YouTube as <small class="fpop-n"></small></div>
+        <div class="seg fmts" role="group" aria-label="Format"></div>
+        <div class="fsec" data-sec="video">
+          <div class="pop-label">MP4 quality</div>
+          <div class="fquals vquals" role="group" aria-label="MP4 quality"></div>
+          <div class="cnote">Max keeps the sharpest picture YouTube has. A quality higher than the video has gives you the best it has.</div>
+        </div>
+        <div class="fsec" data-sec="audio" hidden>
+          <div class="pop-label">MP3 quality</div>
+          <div class="fquals aquals" role="group" aria-label="MP3 quality"></div>
+          <div class="cnote">Converted from the best sound YouTube offers, right here in your browser.</div>
+        </div>
+      </div>
     </div>`;
   (document.body || document.documentElement).appendChild(host);
 
@@ -866,10 +936,12 @@
     reveal: $('[data-act="reveal"]'),
     folder: $('[data-act="folder"]'),
     sounds: $('[data-act="sounds"]'),
+    fullsong: $('[data-act="fullsong"]'),
     savesound: $('[data-act="savesound"]'),
     download: $('[data-act="download"]'),
     board: $('[data-act="board"]'),
     dest: $('[data-act="dest"]'),
+    fmt: $('[data-act="format"]'),
   };
   const sep1 = $('[data-part="sep1"]');
   const sep2 = $('[data-part="sep2"]');
@@ -878,7 +950,9 @@
   const ringVal = btn.download.querySelector('.ring .val');
   const addLabel = btn.addpin.querySelector('span');
   let revealTimer = null;
+  let fullSongTimer = null;
   let lastSavedId = null;
+  let lastFullSong = null;
 
   function runAct(act, how = 'click') {
     if (act === 'start') {
@@ -915,11 +989,18 @@
       chrome.runtime.sendMessage({ type: 'pinpick:settings' }).catch(() => {});
     }
     else if (act === 'sounds') chrome.runtime.sendMessage({ type: 'pinpick:sounds' }).catch(() => {});
+    else if (act === 'fullsong') {
+      if (lastFullSong && lastFullSong.id) {
+        chrome.runtime.sendMessage({ type: 'pinpick:sounds', soundId: lastFullSong.id }).catch(() => {});
+      } else chrome.runtime.sendMessage({ type: 'pinpick:sounds' }).catch(() => {});
+      btn.fullsong.hidden = true;
+    }
     else if (act === 'savesound') saveSound();
     else if (act === 'download') download();
     else if (act === 'picks') (tpopOpen() ? closeTPop() : openTPop());
     else if (act === 'board') (popOpen() ? closePop() : openPop());
     else if (act === 'dest') (cpopOpen() ? closeCPop() : openCPop());
+    else if (act === 'format') (fpopOpen() ? closeFPop() : openFPop());
   }
 
   // When downloads finish, Dia moves focus away from the page, and the next click only brings
@@ -982,6 +1063,8 @@
     document.documentElement.classList.remove('pinpick-on');
     drag = null;
     stopPreview();
+    observer.disconnect();
+    window.removeEventListener('scroll', onScrollScan);
     clearInterval(ticker);
     host.remove();
   });
@@ -1009,11 +1092,12 @@
     const on = state.active;
     const pinPage = !!S.pageId();
     const showTray = on || n > 0 || state.busy;
+    const showFlash = !!flashTimer;
 
     btn.start.hidden = on;
     btn.done.hidden = !on;
-    sep1.hidden = !showTray;
-    countEl.hidden = !showTray;
+    sep1.hidden = !showTray && !showFlash;
+    countEl.hidden = !showTray && !showFlash;
     sep2.hidden = !showTray;
     btn.all.hidden = !on || state.busy;
     btn.clear.hidden = !on || n === 0 || state.busy;
@@ -1027,6 +1111,14 @@
     btn.dest.disabled = state.busy;
     if (showTray) paintDest();
     else closeCPop();
+    const ytCount = ytCountNow();
+    const showFmt = showTray && (ytCount > 0 || (S.id === 'youtube' && on));
+    btn.fmt.hidden = !showFmt;
+    btn.fmt.disabled = state.busy;
+    if (showFmt && !state.busy) {
+      paintFmt(ytCount);
+      if (fpopOpen()) paintFPop();
+    } else closeFPop();
     if (tpopOpen()) (n && !state.busy ? paintTPop() : closeTPop());
     const chip = showTray && canBoards();
     btn.board.hidden = !chip;
@@ -1037,7 +1129,7 @@
     } else closePop();
     if (pinPage) {
       const added = state.tray.has(S.pageId());
-      addLabel.textContent = added ? 'Added' : 'Add this pin';
+      addLabel.textContent = added ? 'Added' : `Add this ${S.item}`;
       btn.addpin.classList.toggle('added', added);
     }
 
@@ -1101,9 +1193,16 @@
     }, ms);
   }
 
-  // ---------------------------------------------------------------------------
-  // Also save to a Pinterest board (pinterest-boards.js does the talking to Pinterest)
-  // ---------------------------------------------------------------------------
+  function showFullSong(song, ms = 10000) {
+    clearTimeout(fullSongTimer);
+    lastFullSong = song;
+    btn.fullsong.title = `Find “${[song.title, song.artist].filter(Boolean).join(' – ')}” on YouTube and save as MP3`;
+    btn.fullsong.hidden = false;
+    fullSongTimer = setTimeout(() => {
+      btn.fullsong.hidden = true;
+      lastFullSong = null;
+    }, ms);
+  }
   const PB = S.boards;
   const CHOICE_KEY = 'pinpickBoardChoice';
   const pop = $('.pop');
@@ -1284,6 +1383,7 @@
   function openPop() {
     closeCPop();
     closeTPop();
+    closeFPop();
     hintEl.classList.remove('show');
     pop.hidden = false;
     btn.board.setAttribute('aria-expanded', 'true');
@@ -1374,6 +1474,7 @@
     if (!state.tray.size || state.busy || !countEl.classList.contains('can')) return;
     closePop();
     closeCPop();
+    closeFPop();
     hintEl.classList.remove('show');
     tSite = '';
     tShown = '';
@@ -1499,8 +1600,21 @@
   // ---------------------------------------------------------------------------
   // Where picks go: a folder per search (the usual), or a collection the user named.
   // ---------------------------------------------------------------------------
-  let destPrefs = { layout: 'search-date', collection: '', collections: [], prevLayout: '', root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', place: '' };
-  const OWN_ROOT = { x: 'rootX', instagram: 'rootInstagram' }[S.id]; // Pinterest uses the main folder
+  let destPrefs = {
+    layout: 'search-date',
+    collection: '',
+    collections: [],
+    prevLayout: '',
+    root: 'Pinterest Pins',
+    rootX: 'X Posts',
+    rootInstagram: 'Instagram',
+    rootYouTube: 'YouTube',
+    place: '',
+    ytFormat: 'mp4',
+    ytVideoQuality: 'max',
+    ytAudioQuality: '320',
+  };
+  const OWN_ROOT = { x: 'rootX', instagram: 'rootInstagram', youtube: 'rootYouTube' }[S.id]; // Pinterest uses the main folder
   const cpop = $('.cpop');
   const cFind = $('.cfind');
   const cList = $('.clist');
@@ -1533,7 +1647,11 @@
       root: st.root || 'Pinterest Pins',
       rootX: st.rootX || 'X Posts',
       rootInstagram: st.rootInstagram || 'Instagram',
+      rootYouTube: st.rootYouTube || 'YouTube',
       place: st.place || '',
+      ytFormat: st.ytFormat === 'mp3' ? 'mp3' : 'mp4',
+      ytVideoQuality: st.ytVideoQuality || 'max',
+      ytAudioQuality: st.ytAudioQuality || '320',
     };
   }
   // X and Instagram picks get their own folder. Collections hold picks from every site, so they stay in the main one.
@@ -1557,7 +1675,10 @@
   }
   function openCPop() {
     closePop();
+    closeCPop();
+    closeFPop();
     closeTPop();
+    closeFPop();
     hintEl.classList.remove('show');
     cpop.hidden = false;
     btn.dest.setAttribute('aria-expanded', 'true');
@@ -1643,6 +1764,7 @@
       setDestPrefs(next);
       render();
       if (cpopOpen()) paintCPop();
+      if (fpopOpen()) paintFPop();
       return true;
     } catch (_) {
       return false; // the extension was updated; the page needs a reload
@@ -1707,6 +1829,112 @@
   root.addEventListener('pointerdown', (e) => {
     if (cpopOpen() && !e.composedPath().includes(cpop) && !e.composedPath().includes(btn.dest)) closeCPop();
   });
+
+  // YouTube: MP4 or MP3, and how good. The choice is saved as a setting, so it is kept next time.
+  const fpop = $('.fpop');
+  const fFmts = $('.fmts');
+  const fVideo = fpop.querySelector('.fsec[data-sec="video"]');
+  const fAudio = fpop.querySelector('.fsec[data-sec="audio"]');
+  const fVQuals = fpop.querySelector('.vquals');
+  const fAQuals = fpop.querySelector('.aquals');
+  const fN = $('.fpop-n');
+  const fmtName = btn.fmt.querySelector('.fname');
+  const V_QUALS = [
+    ['max', 'Max', 'Best quality YouTube has'],
+    ['2160', '4K', '2160p (4K)'],
+    ['1440', '1440p', '1440p'],
+    ['1080', '1080p', '1080p'],
+    ['720', '720p', '720p'],
+    ['480', '480p', '480p'],
+    ['360', '360p', '360p'],
+  ];
+  const A_QUALS = [
+    ['320', '320k', '320 kbps'],
+    ['256', '256k', '256 kbps'],
+    ['192', '192k', '192 kbps'],
+    ['128', '128k', '128 kbps'],
+  ];
+  const fmtOf = () => (destPrefs.ytFormat === 'mp3' ? 'mp3' : 'mp4');
+  const vqOf = () => (V_QUALS.some(([v]) => v === destPrefs.ytVideoQuality) ? destPrefs.ytVideoQuality : 'max');
+  const aqOf = () => (A_QUALS.some(([v]) => v === destPrefs.ytAudioQuality) ? destPrefs.ytAudioQuality : '320');
+  const vqLabel = (vq) => (vq === 'max' ? 'Max' : vq === '2160' ? '4K' : `${vq}p`);
+  const ytCountNow = () => [...state.tray.values()].filter((it) => siteOf(it) === 'youtube').length;
+
+  function paintFmt(count = ytCountNow()) {
+    const fmt = fmtOf();
+    const vq = vqOf();
+    const aq = aqOf();
+    fmtName.textContent = fmt === 'mp3' ? `MP3 ${aq}k` : `MP4 ${vqLabel(vq)}`;
+    btn.fmt.classList.toggle('on', fmt === 'mp3');
+    const what = fmt === 'mp3' ? `MP3 at ${aq} kbps` : `MP4 at ${vq === 'max' ? 'the best quality' : vqLabel(vq)}`;
+    btn.fmt.title = `${count ? `${count} YouTube video${count > 1 ? 's' : ''}: ` : 'Save YouTube videos as '}${what}. Click to change.`;
+  }
+
+  function fpopOpen() {
+    return !fpop.hidden;
+  }
+  function paintFPop() {
+    const fmt = fmtOf();
+    const vq = vqOf();
+    const aq = aqOf();
+    const n = ytCountNow();
+    fN.textContent = n ? `${n} video${n > 1 ? 's' : ''}` : '';
+    const seg = (key, label, title) =>
+      `<button data-fmt="${key}" class="${fmt === key ? 'sel' : ''}" aria-pressed="${fmt === key}" title="${escHtml(title)}"><span class="t">${escHtml(label)}</span></button>`;
+    fFmts.innerHTML = seg('mp4', 'MP4 video', 'Picture and sound together, in MP4') + seg('mp3', 'MP3 audio', 'Just the sound, as MP3');
+    fVQuals.innerHTML = V_QUALS.map(
+      ([value, label, title]) =>
+        `<button data-q="${value}" class="${vq === value ? 'sel' : ''}" aria-pressed="${vq === value}" title="${escHtml(title)}">${escHtml(label)}</button>`
+    ).join('');
+    fAQuals.innerHTML = A_QUALS.map(
+      ([value, label, title]) =>
+        `<button data-q="${value}" class="${aq === value ? 'sel' : ''}" aria-pressed="${aq === value}" title="${escHtml(title)}">${escHtml(label)}</button>`
+    ).join('');
+    fVideo.hidden = fmt !== 'mp4';
+    fAudio.hidden = fmt !== 'mp3';
+  }
+  function openFPop() {
+    closePop();
+    closeCPop();
+    closeTPop();
+    hintEl.classList.remove('show');
+    fpop.hidden = false;
+    btn.fmt.setAttribute('aria-expanded', 'true');
+    paintFPop();
+  }
+  function closeFPop() {
+    if (fpop.hidden) return;
+    fpop.hidden = true;
+    btn.fmt.setAttribute('aria-expanded', 'false');
+  }
+  fFmts.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b && b.dataset.fmt) patchSettings(() => ({ ytFormat: b.dataset.fmt }));
+  });
+  fVQuals.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b && b.dataset.q) patchSettings(() => ({ ytVideoQuality: b.dataset.q }));
+  });
+  fAQuals.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b && b.dataset.q) patchSettings(() => ({ ytAudioQuality: b.dataset.q }));
+  });
+  root.addEventListener('pointerdown', (e) => {
+    if (fpopOpen() && !e.composedPath().includes(fpop) && !e.composedPath().includes(btn.fmt)) closeFPop();
+  });
+  window.addEventListener('pointerdown', (e) => {
+    if (fpopOpen() && !fromToolbar(e)) closeFPop();
+  });
+  ['keydown', 'keyup', 'keypress'].forEach((type) =>
+    fpop.addEventListener(type, (e) => {
+      e.stopPropagation(); // keep the site's shortcuts out of the menu
+      if (type === 'keydown' && e.key === 'Escape') {
+        e.preventDefault();
+        closeFPop();
+        btn.fmt.focus({ preventScroll: true });
+      }
+    })
+  );
 
   try {
     chrome.storage.local.get([CHOICE_KEY, 'pinpickSettings']).then((r) => {
@@ -1808,12 +2036,17 @@
       ? items.filter((it) => /^\d+$/.test(String(it.pinId || '')) && !(choice.id && it.savedTo === choice.id))
       : [];
     closePop();
+    closeCPop();
+    closeFPop();
     closeTPop();
     state.busy = true;
     clearTimeout(flashTimer);
     flashTimer = null;
     countEl.title = '';
     btn.reveal.hidden = true;
+    btn.fullsong.hidden = true;
+    clearTimeout(fullSongTimer);
+    lastFullSong = null;
     btn.folder.hidden = false;
     bar.classList.remove('finished');
     render();
@@ -1861,6 +2094,7 @@
       loadTray([...state.tray.values()]);
       persist();
 
+      fill.style.width = '100%';
       bar.classList.add('finished');
       setTimeout(() => {
         bar.classList.remove('finished');
@@ -1870,13 +2104,16 @@
       const k = res.kinds || {};
       const extras = [];
       if (k.video) extras.push(`${k.video} video${k.video > 1 ? 's' : ''}`);
+      if (k.mp3) extras.push(`${k.mp3} MP3${k.mp3 > 1 ? 's' : ''}`);
       if (k.gif) extras.push(`${k.gif} GIF${k.gif > 1 ? 's' : ''}`);
       if (res.sounds) extras.push(`${res.sounds} sound${res.sounds > 1 ? 's' : ''}`);
       const detail = extras.length ? ` · ${extras.join(', ')}` : '';
       // Keep the message and Show in Finder up for the same time, so nothing shifts under the cursor.
       const hold = res.saved ? 10000 : 6000;
-      if (res.failed) flash(`Saved ${res.saved}${detail} · ${res.failed} failed${pinNote}`, 'warn', hold);
-      else if (k.still) flash(`Saved ${res.saved}${detail} · ${k.still} as still${pinNote}`, 'warn', hold);
+      if (res.failed) {
+        flash(`Saved ${res.saved}${detail} · ${res.failed} failed${pinNote}`, 'warn', hold);
+        if (res.error) countEl.title = res.error;
+      } else if (k.still) flash(`Saved ${res.saved}${detail} · ${k.still} as still${pinNote}`, 'warn', hold);
       else if (res.silent) flash(`Saved ${res.saved}${detail} · ${res.silent} without sound${pinNote}`, 'warn', hold);
       else if (pinWarn) flash(`Saved ${res.saved}${detail}${pinNote}`, 'warn', hold);
       else if (res.folderNeedsOk) {
@@ -1898,6 +2135,7 @@
       if (res.folderNeedsOk) showReveal(hold, 'reconnect');
       else if (res.flat && !res.folder) showReveal(hold, 'choosefolder');
       else if (res.saved && lastSavedId != null) showReveal(hold);
+      if (res.fullSong) showFullSong(res.fullSong, hold);
     } catch (err) {
       fill.style.width = '0';
       console.warn('Pinpick:', err);
@@ -1911,8 +2149,22 @@
   // ---------------------------------------------------------------------------
   // Messages from the extension
   // ---------------------------------------------------------------------------
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg) return;
+    if (msg.type === 'pinpick:yt-player' && S.fetchPlayer) {
+      S.fetchPlayer(msg).then(
+        (r) => sendResponse(r),
+        (err) => sendResponse({ ok: false, error: String((err && err.message) || err) })
+      );
+      return true;
+    }
+    if (msg.type === 'pinpick:yt-search' && S.searchYouTube) {
+      S.searchYouTube(msg).then(
+        (r) => sendResponse(r),
+        (err) => sendResponse({ ok: false, error: String((err && err.message) || err) })
+      );
+      return true;
+    }
     if (msg.type === 'pinpick:toggle') setActive(!state.active);
     else if (msg.type === 'pinpick:site-off' && msg.site === S.id) document.dispatchEvent(new CustomEvent('pinpick:shutdown'));
     else if (msg.type === 'pinpick:progress' && state.busy) setProgress(msg.done, msg.total, msg);
@@ -1923,4 +2175,15 @@
   } catch (_) {}
   currentTopic();
   render();
+  // Guided handoff from Sounds: open YouTube search straight in Select mode with MP3 ready.
+  if (S.id === 'youtube') {
+    try {
+      chrome.storage.local.get('pinpickYtHandoff').then(({ pinpickYtHandoff: h }) => {
+        if (!h || !h.at || Date.now() - h.at > 20000) return;
+        chrome.storage.local.remove('pinpickYtHandoff').catch(() => {});
+        if (!state.active) setActive(true);
+        flash('Pick the song to save as <b>MP3</b>', 'ok', 3600);
+      });
+    } catch (_) {}
+  }
 })();

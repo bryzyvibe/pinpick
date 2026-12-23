@@ -1,12 +1,22 @@
 // Pinpick service worker: toggles select mode, finds the best media for each pick and saves it
 // to Downloads/Pinterest Pins/<search> <date>/ (X Posts for X, Instagram for Instagram), or a collection folder (folder name and layout are settings).
 
-importScripts('names.js', 'sites/instagram-post.js'); // file names and numbers; reading Instagram posts
+importScripts('names.js', 'sites/instagram-post.js', 'sites/youtube-formats.js'); // file names and numbers; reading Instagram posts and YouTube formats
 
 // Where files go, inside the browser's download folder. Changed on the settings page (options.html).
-const DEFAULT_SETTINGS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', soundFiles: true, layout: 'search-date' };
+const DEFAULT_SETTINGS = {
+  root: 'Pinterest Pins',
+  rootX: 'X Posts',
+  rootInstagram: 'Instagram',
+  rootYouTube: 'YouTube',
+  soundFiles: true,
+  layout: 'search-date',
+  ytFormat: 'mp4',
+  ytVideoQuality: 'max',
+  ytAudioQuality: '320',
+};
 // Sites with a folder of their own. Pinterest uses the main one.
-const OWN_ROOT = { x: 'rootX', instagram: 'rootInstagram' };
+const OWN_ROOT = { x: 'rootX', instagram: 'rootInstagram', youtube: 'rootYouTube' };
 const ownRoot = (site, settings) => (OWN_ROOT[site] ? rootPath(settings[OWN_ROOT[site]], DEFAULT_SETTINGS[OWN_ROOT[site]]) : '');
 const allRoots = (settings) => [rootPath(settings.root), ...Object.keys(OWN_ROOT).map((site) => ownRoot(site, settings))];
 async function getSettings() {
@@ -50,9 +60,141 @@ const SITES = {
     pages: ['https://www.instagram.com/*'],
     access: ['https://www.instagram.com/*', 'https://*.cdninstagram.com/*', 'https://*.fbcdn.net/*'],
   },
+  youtube: {
+    match: /^https?:\/\/(?:[\w-]+\.)*youtube\.com\//i,
+    // No page probe: sites/youtube.js reads the cards, and youtube-formats.js asks YouTube for streams.
+    files: ['sites/youtube.js', 'content.js'],
+    pages: ['https://*.youtube.com/*'],
+    access: ['https://*.youtube.com/*', 'https://*.googlevideo.com/*', 'https://i.ytimg.com/*'],
+  },
 };
 const siteOf = (url) => Object.values(SITES).find((s) => s.match.test(url || ''));
 const CONCURRENCY = 4;
+
+// YouTube's player service refuses requests that come from an extension address (Origin:
+// chrome-extension://… gives a 403). So the format lookup runs in an open YouTube tab, same-origin
+// and without browser cookies (non-web clients reject signed-in cookies with HTTP 400). If no
+// YouTube tab is open, one is opened quietly for the batch.
+const YOUTUBE_TAB = /^https?:\/\/(?:[\w-]+\.)*youtube\.com\//i;
+let tempYouTubeTab = null;
+let tempYouTubeTabId = null;
+let ytOps = 0; // active non-batch YouTube lookups (search / preview / full-song save)
+async function findYouTubeTab(preferId) {
+  // Skip discarded/sleeping tabs: Cra suspends inactive tabs and sendMessage can hang on them.
+  const ok = (t) => t && t.id != null && !t.discarded && YOUTUBE_TAB.test(t.url || t.pendingUrl || '');
+  if (preferId != null) {
+    const tab = await chrome.tabs.get(preferId).catch(() => null);
+    if (ok(tab)) return tab;
+  }
+  const tabs = (await chrome.tabs.query({ url: 'https://*.youtube.com/*' }).catch(() => [])).filter(ok);
+  return tabs.find((t) => t.active && t.status === 'complete') || tabs.find((t) => t.status === 'complete') || tabs[0] || null;
+}
+async function waitForTab(id, ms = 20000) {
+  const until = Date.now() + ms;
+  for (;;) {
+    const tab = await chrome.tabs.get(id).catch(() => null);
+    if (!tab) throw new Error('The YouTube tab closed');
+    if (tab.status === 'complete') {
+      await new Promise((r) => setTimeout(r, 150));
+      return tab;
+    }
+    if (Date.now() > until) throw new Error('YouTube took too long to open');
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+function getTempYouTubeTab() {
+  if (!tempYouTubeTab) {
+    tempYouTubeTab = (async () => {
+      const tab = await chrome.tabs.create({ url: 'https://www.youtube.com/', active: false });
+      tempYouTubeTabId = tab.id;
+      return waitForTab(tab.id);
+    })();
+  }
+  return tempYouTubeTab;
+}
+async function closeTempYouTubeTab() {
+  const job = tempYouTubeTab;
+  const knownId = tempYouTubeTabId;
+  tempYouTubeTab = null;
+  // Wait for a tab that is still being created too, so the last batch can't leave one behind.
+  if (job) await job.catch(() => null);
+  const id = tempYouTubeTabId ?? knownId;
+  tempYouTubeTabId = null;
+  if (id != null) await chrome.tabs.remove(id).catch(() => {});
+}
+async function withYouTubeOp(fn) {
+  ytOps++;
+  try {
+    return await fn();
+  } finally {
+    if (!--ytOps && !batches) await closeTempYouTubeTab().catch(() => {});
+  }
+}
+function sendTabMessage(tabId, msg, ms = 12000) {
+  return Promise.race([
+    chrome.tabs.sendMessage(tabId, msg).catch(() => null),
+    new Promise((r) => setTimeout(() => r(null), ms)),
+  ]);
+}
+async function sendToYouTubeTab(tabId, msg) {
+  let res = await sendTabMessage(tabId, msg, 12000);
+  if (!res) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (tab && !tab.discarded) await injectInto(tab).catch(() => {});
+    res = await sendTabMessage(tabId, msg, 12000);
+  }
+  if (!res) throw new Error('Could not reach the YouTube tab');
+  if (!res.ok) throw new Error(res.error || 'YouTube did not answer');
+  return res.data;
+}
+async function runOnYouTubeTab(msg, preferTabId) {
+  let tab = await findYouTubeTab(preferTabId);
+  let made = false;
+  if (!tab) {
+    tab = await getTempYouTubeTab();
+    made = true;
+  }
+  try {
+    return await sendToYouTubeTab(tab.id, msg);
+  } catch (err) {
+    if (made) throw err;
+    // The tab may have navigated away or closed: try another open one, then a quiet one.
+    const other = (await chrome.tabs.query({ url: 'https://*.youtube.com/*' }).catch(() => [])).find(
+      (t) => t.id !== tab.id && !t.discarded && YOUTUBE_TAB.test(t.url || t.pendingUrl || '')
+    );
+    if (other) {
+      try {
+        return await sendToYouTubeTab(other.id, msg);
+      } catch (_) {}
+    }
+    const temp = await getTempYouTubeTab();
+    return sendToYouTubeTab(temp.id, msg);
+  }
+}
+function fetchYouTubePlayer(videoId, body, context) {
+  return runOnYouTubeTab(
+    {
+      type: 'pinpick:yt-player',
+      videoId,
+      body,
+      headers: context && context.headers,
+      credentials: (context && context.credentials) || 'omit',
+    },
+    context && context.tabId
+  );
+}
+function searchYouTubeTransport(body, context) {
+  return runOnYouTubeTab(
+    {
+      type: 'pinpick:yt-search',
+      body,
+      credentials: (context && context.credentials) || 'omit',
+    },
+    context && context.tabId
+  );
+}
+PinpickYouTube.setTransport(fetchYouTubePlayer);
+PinpickYouTube.setSearchTransport(searchYouTubeTransport);
 
 // ============================================================================
 // Toggle select mode
@@ -61,7 +203,7 @@ const CONCURRENCY = 4;
 async function injectInto(tab) {
   const site = siteOf(tab.url);
   const target = { tabId: tab.id };
-  await chrome.scripting.executeScript({ target, files: [site.page], world: 'MAIN' }).catch(() => {});
+  if (site.page) await chrome.scripting.executeScript({ target, files: [site.page], world: 'MAIN' }).catch(() => {});
   await chrome.scripting.executeScript({ target, files: site.files });
 }
 
@@ -96,16 +238,16 @@ function syncSites() {
     for (const [id, site] of Object.entries(SITES)) {
       if (!site.access) continue;
       const allowed = await chrome.permissions.contains({ origins: site.access });
-      const ids = [`${id}-page`, `${id}-content`];
+      const ids = site.page ? [`${id}-page`, `${id}-content`] : [`${id}-content`];
       const there = ids.filter((x) => have.has(x));
       if (allowed && there.length === ids.length) continue;
       if (there.length) await chrome.scripting.unregisterContentScripts({ ids: there });
       if (!allowed) continue;
       const common = { matches: site.pages, runAt: 'document_idle', persistAcrossSessions: true };
-      await chrome.scripting.registerContentScripts([
-        { ...common, id: ids[0], js: [site.page], world: 'MAIN' },
-        { ...common, id: ids[1], js: site.files },
-      ]);
+      const scripts = [];
+      if (site.page) scripts.push({ ...common, id: ids[0], js: [site.page], world: 'MAIN' });
+      scripts.push({ ...common, id: ids[site.page ? 1 : 0], js: site.files });
+      await chrome.scripting.registerContentScripts(scripts);
     }
   }).catch((err) => note('sites', `couldn't switch: ${err && err.message}`));
   return syncing;
@@ -219,7 +361,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Is a settings page really on screen? It answers only while visible.
 async function settingsVisible(section) {
   for (let i = 0; i < 6; i++) {
-    await wait(100);
+    await wait(i === 0 ? 40 : 100);
     const res = await chrome.runtime.sendMessage({ type: 'pinpick:settings-visible', section }).catch(() => null);
     if (res && res.visible) return true;
   }
@@ -298,7 +440,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // A small copy of a pick's picture, for the list of picks on another site.
   if (msg.type === 'pinpick:thumb') {
     (async () => {
-      if (!/^https:\/\/(?:[\w-]+\.)+(?:pinimg\.com|twimg\.com|cdninstagram\.com|fbcdn\.net)\//.test(msg.url || '')) return {};
+      if (!/^https:\/\/(?:[\w-]+\.)+(?:pinimg\.com|twimg\.com|cdninstagram\.com|fbcdn\.net|ytimg\.com)\//.test(msg.url || '')) return {};
       const res = await fetch(msg.url, { credentials: 'omit', signal: AbortSignal.timeout(10000) });
       const type = res.headers.get('content-type') || '';
       if (!res.ok || !/^image\//.test(type)) return {};
@@ -321,8 +463,43 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'pinpick:sounds') {
-    openSounds(sender.tab);
+    openSounds(sender.tab, msg.soundId || '');
     return;
+  }
+
+  // Full-song YouTube search, preview, save and guided handoff from the Sounds page or Instagram bar.
+  if (msg.type === 'pinpick:yt-song-search') {
+    withYouTubeOp(async () => {
+      const q = String(msg.query || [msg.title, msg.artist, 'official audio'].filter(Boolean).join(' ')).trim();
+      const raw = await PinpickYouTube.search(q, { tabId: sender.tab && sender.tab.id });
+      const results = PinpickYouTube.rankSongMatches(raw, { title: msg.title, artist: msg.artist, ms: msg.ms }, 5);
+      return { ok: true, query: q, results };
+    }).then(sendResponse, (err) => sendResponse({ ok: false, error: String((err && err.message) || err) }));
+    return true;
+  }
+
+  if (msg.type === 'pinpick:yt-song-preview') {
+    withYouTubeOp(async () => {
+      const info = await PinpickYouTube.player(msg.videoId, { tabId: sender.tab && sender.tab.id, prefer: 'IOS_PRODUCER' });
+      const audio = PinpickYouTube.pickAudio(info);
+      if (!audio) throw new Error('No audio stream found for this video');
+      return { ok: true, url: audio.url };
+    }).then(sendResponse, (err) => sendResponse({ ok: false, error: String((err && err.message) || err) }));
+    return true;
+  }
+
+  if (msg.type === 'pinpick:yt-song-save') {
+    saveSongFromYouTube(msg, sender.tab && sender.tab.id).then(sendResponse, (err) =>
+      sendResponse({ ok: false, error: String((err && err.message) || err) })
+    );
+    return true;
+  }
+
+  if (msg.type === 'pinpick:yt-handoff') {
+    openYouTubeHandoff(msg, sender.tab).then(sendResponse, (err) =>
+      sendResponse({ ok: false, error: String((err && err.message) || err) })
+    );
+    return true;
   }
 
   // For the bar's menu: the folder the user chose, even while Downloads is in use.
@@ -584,7 +761,7 @@ function ensureOffscreen() {
       .createDocument({
         url: 'offscreen.html',
         reasons: ['BLOBS'],
-        justification: 'Merge the video and audio of a video into one MP4, and save picks into the folder chosen in settings.',
+        justification: 'Merge the video and audio of a video into one MP4, encode a video’s sound as MP3, and save picks into the folder chosen in settings.',
       })
       .catch((err) => {
         if (!/single offscreen/i.test(String(err && err.message))) {
@@ -613,6 +790,13 @@ async function muxToBlobUrl(videoUrl, audioUrl, onBytes) {
   await ensureOffscreen();
   const res = await askWithProgress({ type: 'mux', videoUrl, audioUrl }, onBytes);
   if (!res || !res.ok) throw new Error((res && res.error) || 'merge failed');
+  return res.url;
+}
+
+async function mp3ToBlobUrl(url, bitrate, onBytes, meta) {
+  await ensureOffscreen();
+  const res = await askWithProgress({ type: 'mp3', url, bitrate, meta }, onBytes);
+  if (!res || !res.ok) throw new Error((res && res.error) || 'could not make the MP3');
   return res.url;
 }
 
@@ -722,18 +906,41 @@ async function chosenFolder() {
   }
 }
 
-async function saveToFolder(item, media) {
+const isStreamRefused = (err) => /HTTP 40[13]\b|SERVER_FORBIDDEN|download interrupted/i.test(String((err && err.message) || err || ''));
+
+async function saveToFolder(item, media, { retryClient = false } = {}) {
   await ensureOffscreen();
   const merge = media.kind === 'videoMux';
-  const ext = merge ? 'mp4' : extOf(media.url);
-  const ask = (audioUrl) =>
-    askWithProgress({ type: 'folder-save', parts: item.parts, name: `${item.leaf}.${ext}`, url: media.url, audioUrl }, item.onBytes);
+  const mp3 = media.kind === 'audioMp3';
+  const ext = merge ? 'mp4' : mp3 ? 'mp3' : media.ext || extOf(media.url);
+  const ask = (audioUrl, url = media.url) =>
+    askWithProgress(
+      {
+        type: 'folder-save',
+        parts: item.parts,
+        name: `${item.leaf}.${ext}`,
+        url,
+        audioUrl,
+        ...(mp3 ? { mp3Bitrate: media.bitrate, meta: media.meta } : {}),
+      },
+      item.onBytes
+    );
   let res = await ask(merge ? media.audioUrl : undefined);
-  let kind = merge ? 'video' : media.kind;
+  let kind = merge ? 'video' : mp3 ? 'mp3' : media.kind;
+  if (retryClient && res && !res.ok && isStreamRefused(res.error)) {
+    throw Object.assign(new Error(res.error), { code: res.code });
+  }
   if (merge && res && !res.ok && res.code !== 'permission') {
-    console.warn('Pinpick: could not add sound, saving picture only', res.error);
-    res = await ask(undefined);
-    kind = 'videoSilent';
+    if (media.fallback && media.fallback.url) {
+      console.warn('Pinpick: could not add sound, saving the video with sound it came with', res.error);
+      res = await ask(undefined, media.fallback.url);
+      kind = 'video';
+    }
+    if (res && !res.ok && res.code !== 'permission') {
+      console.warn('Pinpick: could not add sound, saving picture only', res.error);
+      res = await ask(undefined);
+      kind = 'videoSilent';
+    }
   }
   if (!res || !res.ok) throw Object.assign(new Error((res && res.error) || 'could not save into the folder'), { code: res && res.code });
   return { kind, id: null, inFolder: null, path: res.path };
@@ -749,18 +956,28 @@ function waitForDownload(id, onBytes, stallMs = 10 * 60 * 1000) {
     let timer = null;
     let got = -1;
     let movedAt = Date.now();
-    const finish = (state) => {
+    let settled = false;
+    const finish = (state, detail) => {
+      if (settled) return;
+      settled = true;
       chrome.downloads.onChanged.removeListener(onChanged);
       clearInterval(timer);
-      state === 'complete' ? resolve(id) : reject(new Error(`download ${state}`));
+      if (state === 'complete') return resolve(id);
+      if (detail) return reject(new Error(`download ${state} (${detail})`));
+      chrome.downloads.search({ id }).then(
+        ([d]) => reject(new Error(`download ${state}${d && d.error ? ` (${d.error})` : ''}`)),
+        () => reject(new Error(`download ${state}`))
+      );
     };
     const onChanged = (delta) => {
-      if (delta.id === id && delta.state && delta.state.current !== 'in_progress') finish(delta.state.current);
+      if (delta.id === id && delta.state && delta.state.current !== 'in_progress') {
+        finish(delta.state.current, delta.error && delta.error.current);
+      }
     };
     chrome.downloads.onChanged.addListener(onChanged);
     const check = async () => {
       const [d] = await chrome.downloads.search({ id }).catch(() => []);
-      if (d && d.state !== 'in_progress') return finish(d.state);
+      if (d && d.state !== 'in_progress') return finish(d.state, d.error);
       if (d && d.bytesReceived !== got) {
         got = d.bytesReceived;
         movedAt = Date.now();
@@ -864,6 +1081,52 @@ async function readyInstagram(items) {
   return out;
 }
 
+// IOS_PRODUCER already serves itag 140 M4A and 1080p H.264 MP4 without hitting VISIONOS 403s.
+const preferYouTubeClient = (settings) => {
+  if (settings.ytFormat === 'mp3') return 'IOS_PRODUCER';
+  const q = parseInt(settings.ytVideoQuality, 10);
+  return q && q <= 1080 ? 'IOS_PRODUCER' : '';
+};
+
+// YouTube picks: ask for each video's formats now, so missing names get filled before numbering
+// and the batch downloads from the warm cache.
+async function readyYouTube(items, tabId) {
+  const videos = items.filter((it) => it.site === 'youtube');
+  if (!videos.length) return;
+  const prefer = preferYouTubeClient(await getSettings());
+  let ready = 0;
+  let missed = 0;
+  let firstErr = '';
+  const queue = videos.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const it = queue.shift();
+      const id = PinpickYouTube.videoIdOf(it);
+      if (!id) {
+        missed++;
+        if (!firstErr) firstErr = 'Not a YouTube video';
+        continue;
+      }
+      try {
+        const info = await PinpickYouTube.player(id, { tabId, prefer });
+        ready++;
+        const d = PinpickYouTube.details(info);
+        if (d.title && !it.title) it.title = d.title;
+        if (d.author) {
+          if (!it.channel) it.channel = d.author;
+          if (!it.handle) it.handle = d.author;
+        }
+        it.videoId = id;
+      } catch (err) {
+        missed++;
+        if (!firstErr) firstErr = String((err && err.message) || err).slice(0, 140);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
+  note('youtube', `${ready} ready${missed ? `, ${missed} unavailable${firstErr ? ` (${firstErr})` : ''}` : ''}`);
+}
+
 // The Sounds page (sounds.html) lists these, newest first.
 let keeping = Promise.resolve();
 function keepSounds(saved) {
@@ -874,11 +1137,22 @@ function keepSounds(saved) {
     const now = Date.now();
     const seen = new Set();
     for (const item of saved) {
-      const { sound, link, handle, savedAs } = item;
+      const { sound, link, handle, savedAs, folder, site, savedMp3 } = item;
       const old = byId.get(sound.id);
       const from = ((old && old.from) || []).filter((f) => f.link !== link);
+      const entry = { link, handle, file: savedAs, folder: folder || '', at: now };
       byId.delete(sound.id);
-      byId.set(sound.id, { ...sound, named: old && old.named, match: old && old.match, savedAt: now, from: [{ link, handle, file: savedAs, at: now }, ...from].slice(0, 20) });
+      byId.set(sound.id, {
+        ...sound,
+        source: sound.source || (old && old.source) || site || 'instagram',
+        named: old && old.named,
+        vibe: old && old.vibe,
+        noSong: old && old.noSong,
+        match: old && old.match,
+        savedMp3: savedMp3 || (old && old.savedMp3) || null,
+        savedAt: now,
+        from: [entry, ...from].slice(0, 20),
+      });
       seen.add(sound.id);
     }
     const next = [...byId.values()].sort((a, b) => b.savedAt - a.savedAt).slice(0, 1000);
@@ -890,11 +1164,123 @@ function keepSounds(saved) {
 }
 
 const SOUNDS_URL = chrome.runtime.getURL('sounds.html');
-async function openSounds(near) {
+async function openSounds(near, soundId = '') {
+  const hash = soundId ? `#get=${encodeURIComponent(soundId)}` : '';
+  const url = SOUNDS_URL + hash;
   const old = (await chrome.tabs.query({}).catch(() => [])).filter((t) => (t.url || t.pendingUrl || '').startsWith(SOUNDS_URL));
+  if (old.length) {
+    const [tab] = old;
+    try {
+      await chrome.tabs.update(tab.id, { ...(soundId ? { url } : {}), active: true });
+      await chrome.windows.update(tab.windowId, { focused: true });
+      return;
+    } catch (_) {}
+  }
   const beside = near && near.index >= 0 ? { windowId: near.windowId, index: near.index + 1 } : {};
-  await chrome.tabs.create({ url: SOUNDS_URL, active: true, ...beside }).catch(() => chrome.tabs.create({ url: SOUNDS_URL }));
+  await chrome.tabs.create({ url, active: true, ...beside }).catch(() => chrome.tabs.create({ url }));
   if (old.length) chrome.tabs.remove(old.map((t) => t.id)).catch(() => {});
+}
+
+// Open YouTube search in MP3 Select mode, keeping the same folder/collection the user was using.
+async function openYouTubeHandoff({ url, format = 'mp3' }, near) {
+  if (!/^https:\/\/www\.youtube\.com\//.test(url || '')) throw new Error('Not a YouTube link');
+  if (format === 'mp3') {
+    const settings = await getSettings();
+    if (settings.ytFormat !== 'mp3') await chrome.storage.local.set({ pinpickSettings: { ...settings, ytFormat: 'mp3' } });
+  }
+  await chrome.storage.local.set({ pinpickYtHandoff: { url, at: Date.now() } });
+  const beside = near && near.index >= 0 ? { windowId: near.windowId, index: near.index + 1 } : {};
+  await chrome.tabs.create({ url, active: true, ...beside }).catch(() => chrome.tabs.create({ url }));
+  return { ok: true };
+}
+
+// Save one full song from YouTube (picked on the Sounds page) as a tagged MP3 with cover art.
+async function saveSongFromYouTube(msg, tabId) {
+  const videoId = PinpickYouTube.videoIdOf(msg.videoId);
+  if (!videoId) throw new Error('Not a YouTube video');
+  quietDownloadUi(true);
+  try {
+    return await withYouTubeOp(async () => {
+    const settings = await getSettings();
+    const bitrate = Math.max(64, Math.min(320, parseInt(msg.bitrate || settings.ytAudioQuality, 10) || 320));
+    const title = String(msg.title || '').trim();
+    const artist = String(msg.artist || '').trim();
+    const album = String(msg.album || '').trim();
+    const cleanCover = (u) => (/^https:\/\//.test(u || '') && !/[?&]sqp=/.test(u) ? u : '');
+    const coverUrl = cleanCover(msg.coverUrl) || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    const meta = { title: title || `Video ${videoId}`, artist, album, coverUrl };
+    const cleanName = sanitize([artist, title].filter(Boolean).join(' – ') || `Video ${videoId}`, 90);
+
+    // Destination: same collection/folder as the reel when asked, else Downloads/YouTube/Songs (or chosen folder).
+    const folder = await folderStatus();
+    const useFolder = folder.has && folder.permission === 'granted';
+    const { pinpickFlat: flat = false } = await chrome.storage.local.get('pinpickFlat');
+    const sameCollection = msg.where === 'collection' && settings.layout === 'collection' && String(settings.collection || '').trim();
+    const ytRoot = ownRoot('youtube', settings) || DEFAULT_SETTINGS.rootYouTube;
+    const baseRoot = sameCollection ? rootPath(settings.root) : ytRoot;
+    const sub = sameCollection ? sanitize(settings.collection) : 'Songs';
+    const dir = `${baseRoot}/${sub}`;
+    const parts = sameCollection ? [sub] : [...ytRoot.split('/').filter(Boolean), sub];
+
+    const tried = [];
+    let saved = null;
+    for (;;) {
+      const info = await PinpickYouTube.player(videoId, { tabId, skipClients: tried, prefer: 'IOS_PRODUCER' });
+      const client = PinpickYouTube.clientOf(info);
+      const audio = PinpickYouTube.pickAudio(info);
+      if (!audio) throw new Error('This video has no sound to save');
+      const retryClient = !!(client && PinpickYouTube.CLIENTS.some((c) => c.name !== client && !tried.includes(c.name)));
+      try {
+        if (useFolder) {
+          await ensureOffscreen();
+          const res = await askWithProgress({
+            type: 'folder-save',
+            parts,
+            name: `${cleanName}.mp3`,
+            url: audio.url,
+            mp3Bitrate: bitrate,
+            meta,
+          });
+          if (!res || !res.ok) throw new Error((res && res.error) || 'could not save into the folder');
+          saved = { downloadId: null, path: res.path, file: `${cleanName}.mp3` };
+        } else {
+          const blobUrl = await mp3ToBlobUrl(audio.url, bitrate, null, meta);
+          const filename = flat ? `${dir}/${sanitize(`${sub} – ${cleanName}`, 120)}.mp3` : `${dir}/${cleanName}.mp3`;
+          const id = await chrome.downloads.download({ url: blobUrl, filename, conflictAction: 'uniquify', saveAs: false });
+          blobDownloads.set(id, blobUrl);
+          await waitForDownload(id);
+          lastDownloadId = id;
+          chrome.storage.local.set({ pinpickLastFile: id }).catch(() => {});
+          saved = { downloadId: id, path: filename, file: `${cleanName}.mp3` };
+        }
+        break;
+      } catch (err) {
+        if (!retryClient || !isStreamRefused(err)) throw err;
+        tried.push(client);
+        PinpickYouTube.markRefused(client);
+        PinpickYouTube.invalidate(videoId);
+      }
+    }
+
+    const folderLabel = sameCollection ? String(settings.collection || '').trim() : 'YouTube / Songs';
+    if (msg.soundId) {
+      const { pinpickSounds = [] } = await chrome.storage.local.get('pinpickSounds');
+      const next = pinpickSounds.map((s) =>
+        s.id === msg.soundId ? { ...s, savedMp3: { videoId, file: saved.file, downloadId: saved.downloadId, folder: folderLabel, at: Date.now() } } : s
+      );
+      await chrome.storage.local.set({ pinpickSounds: next });
+    }
+    // Same Cra safeguard as saveAll(): keep the browser pointed back at Downloads after subfolder saves.
+    if (!useFolder) {
+      const { pinpickFollows } = await chrome.storage.local.get('pinpickFollows');
+      if (pinpickFollows) await pointBack().catch((err) => note('point back', String((err && err.message) || err)));
+    }
+    note('youtube song', `saved ${saved.file}`);
+    return { ok: true, ...saved };
+    });
+  } finally {
+    setTimeout(() => quietDownloadUi(false), 1500);
+  }
 }
 
 // ============================================================================
@@ -910,6 +1296,33 @@ async function resolveMedia(item) {
   }
   const url = await resolveImage(item.src || item.poster);
   return { url, kind: /\.gif(\?|$)/i.test(url) ? 'gif' : 'image' };
+}
+
+// A YouTube pick as the media Pinpick will save: MP4 (adaptive picture + sound to merge, or the
+// progressive MP4 when there is no separate sound track), or the sound alone for MP3.
+async function resolveYouTube(item, skipClients) {
+  const settings = await getSettings();
+  const prefer = preferYouTubeClient(settings);
+  const videoId = PinpickYouTube.videoIdOf(item);
+  const info = await PinpickYouTube.player(videoId, { tabId: item.saveTabId, skipClients, prefer });
+  const client = PinpickYouTube.clientOf(info);
+  if (settings.ytFormat === 'mp3') {
+    const audio = PinpickYouTube.pickAudio(info);
+    if (!audio) throw new Error('This video has no sound to save');
+    const bitrate = Math.max(64, Math.min(320, parseInt(settings.ytAudioQuality, 10) || 320));
+    const d = PinpickYouTube.details(info);
+    const meta = {
+      title: item.title || d.title || `Video ${videoId}`,
+      artist: item.channel || d.author || item.handle || '',
+      coverUrl: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : item.src || '',
+    };
+    return { kind: 'audioMp3', url: audio.url, bitrate, meta, client };
+  }
+  const pick = PinpickYouTube.pickMp4(info, settings.ytVideoQuality || 'max');
+  if (!pick) throw new Error('This video has no MP4 stream to save');
+  if (pick.kind === 'mux') return { kind: 'videoMux', url: pick.url, audioUrl: pick.audioUrl, fallback: pick.fallback || null, client };
+  if (pick.kind === 'video') return { kind: 'video', url: pick.url, ext: 'mp4', client };
+  return { kind: 'videoSilent', url: pick.url, ext: 'mp4', client };
 }
 
 // Some browsers (Cra before 1.0.3) keep only the file name and drop the folders an extension asks for. Once
@@ -941,14 +1354,7 @@ async function saveSound(item, url, onBytes) {
   return { kind: 'sound', id, inFolder: await landedInFolder(id, item.dir).catch(() => null) };
 }
 
-async function saveOne(item) {
-  if (item.soundUrl) {
-    item.leaf = item.savedAs = `${String(item.n).padStart(item.width, '0')} ${PinpickNames.nameFor(item)}`;
-    const saved = await saveSound(item, item.soundUrl, item.onBytes);
-    if (saved.id != null) lastDownloadId = saved.id;
-    return saved;
-  }
-  const media = await resolveMedia(item);
+async function saveMedia(item, media, { retryClient = false } = {}) {
   // "01 Minimal Opal Logo on Black Background", or "01 ui animation" for a pin with no name at all.
   const num = String(item.n).padStart(item.width, '0');
   const named = PinpickNames.nameFor(item);
@@ -958,8 +1364,9 @@ async function saveOne(item) {
   if (media.kind === 'video' && item.site === 'instagram') item.videoFile = media.url;
   if (item.useFolder) {
     try {
-      return await saveToFolder({ ...item, leaf }, media);
+      return await saveToFolder({ ...item, leaf }, media, { retryClient });
     } catch (err) {
+      if (retryClient && isStreamRefused(err)) throw err;
       // Lost access, or the folder is gone: this one goes to Downloads instead, so nothing is lost.
       if (err && err.code === 'permission') item.lostFolder = true;
       else console.warn('Pinpick: could not save into the chosen folder', err);
@@ -967,6 +1374,15 @@ async function saveOne(item) {
     }
   }
   const base = item.flat ? `${item.dir}/${sanitize(`${item.label} – ${leaf}`, 120)}` : `${item.dir}/${leaf}`;
+
+  if (media.kind === 'audioMp3') {
+    const blobUrl = await mp3ToBlobUrl(media.url, media.bitrate, item.onBytes, media.meta);
+    const id = await chrome.downloads.download({ url: blobUrl, filename: `${base}.mp3`, conflictAction: 'uniquify', saveAs: false });
+    blobDownloads.set(id, blobUrl);
+    await waitForDownload(id);
+    lastDownloadId = id;
+    return { kind: 'mp3', id, inFolder: await landedInFolder(id, item.dir).catch(() => null) };
+  }
 
   if (media.kind === 'videoMux') {
     try {
@@ -977,20 +1393,58 @@ async function saveOne(item) {
       lastDownloadId = id;
       return { kind: 'video', id, inFolder: await landedInFolder(id, item.dir).catch(() => null) };
     } catch (err) {
-      console.warn('Pinpick: could not add sound, saving picture only', err);
+      if (retryClient && isStreamRefused(err)) throw err;
+      if (media.fallback && media.fallback.url) {
+        // Merging failed: try YouTube's progressive MP4 (picture + sound) before giving up the sound.
+        try {
+          const id = await chrome.downloads.download({ url: media.fallback.url, filename: `${base}.mp4`, conflictAction: 'uniquify', saveAs: false });
+          await waitForDownload(id, item.onBytes);
+          lastDownloadId = id;
+          return { kind: 'video', id, inFolder: await landedInFolder(id, item.dir).catch(() => null) };
+        } catch (fallbackErr) {
+          console.warn('Pinpick: progressive MP4 failed too, saving picture only', fallbackErr);
+        }
+      } else {
+        console.warn('Pinpick: could not add sound, saving picture only', err);
+      }
+      media.ext = 'mp4';
       media.kind = 'videoSilent';
     }
   }
 
   const id = await chrome.downloads.download({
     url: media.url,
-    filename: `${base}.${extOf(media.url)}`,
+    filename: `${base}.${media.ext || extOf(media.url)}`,
     conflictAction: 'uniquify',
     saveAs: false,
   });
   await waitForDownload(id, item.onBytes);
   lastDownloadId = id;
   return { kind: media.kind, id, inFolder: await landedInFolder(id, item.dir).catch(() => null) };
+}
+
+async function saveOne(item) {
+  if (item.soundUrl) {
+    item.leaf = item.savedAs = `${String(item.n).padStart(item.width, '0')} ${PinpickNames.nameFor(item)}`;
+    const saved = await saveSound(item, item.soundUrl, item.onBytes);
+    if (saved.id != null) lastDownloadId = saved.id;
+    return saved;
+  }
+  if (item.site !== 'youtube') return saveMedia(item, await resolveMedia(item));
+  const tried = [];
+  for (;;) {
+    const media = await resolveYouTube(item, tried);
+    const retryClient = !!(media.client && PinpickYouTube.CLIENTS.some((c) => c.name !== media.client && !tried.includes(c.name)));
+    try {
+      return await saveMedia(item, media, { retryClient });
+    } catch (err) {
+      if (!retryClient || !isStreamRefused(err)) throw err;
+      tried.push(media.client);
+      PinpickYouTube.markRefused(media.client);
+      PinpickYouTube.invalidate(PinpickYouTube.videoIdOf(item));
+      note('youtube', `${media.client} stream refused (${String((err && err.message) || err).slice(0, 80)}); trying next client`);
+    }
+  }
 }
 
 // Some browsers (Cra) put each download into the last folder anything was saved to, so your next normal
@@ -1045,7 +1499,10 @@ async function saveAll(msg, tabId) {
   try {
     return await saveBatch(msg, tabId);
   } finally {
-    if (!--batches) handedOut.clear();
+    if (!--batches) {
+      handedOut.clear();
+      if (!ytOps) await closeTempYouTubeTab().catch(() => {});
+    }
     const { pinpickFollows } = await chrome.storage.local.get('pinpickFollows');
     if (pinpickFollows) await pointBack().catch((err) => note('point back', String((err && err.message) || err)));
     // Let the last download's own UI events settle before the browser may show pop-ups again.
@@ -1056,6 +1513,7 @@ async function saveAll(msg, tabId) {
 async function saveBatch({ items }, tabId) {
   if (!Array.isArray(items) || !items.length) return { ok: true, saved: 0, failed: 0 };
   items = await readyInstagram(items);
+  await readyYouTube(items, tabId);
 
   // Number files per folder, in pick order, carrying on from what's already there.
   const counters = {};
@@ -1068,14 +1526,14 @@ async function saveBatch({ items }, tabId) {
   const kept = useFolder ? folder : await chosenFolder();
   const twin = kept.has && kept.permission === 'granted' && sameName(kept.name, lastPart(rootPath(root)));
   const queue = items.map((item) => {
-    // X and Instagram picks get their own folder, except in a collection, which holds picks from every site.
+    // X, Instagram and YouTube picks get their own folder, except in a collection, which holds picks from every site.
     const ownFolder = layout !== 'collection' ? ownRoot(item.site, settings) : '';
     const base = ownFolder || rootPath(root);
     const raw = subfolderFor(item, layout, collection);
     const sub = raw ? sanitize(raw) : '';
     const dir = sub ? `${base}/${sub}` : base;
     counters[dir] = (counters[dir] || 0) + 1;
-    return { ...item, dir, n: counters[dir], flat, label: sub || base.split('/').pop(), useFolder, parts: [...ownFolder.split('/').filter(Boolean), ...(sub ? [sub] : [])] };
+    return { ...item, dir, n: counters[dir], flat, label: sub || base.split('/').pop(), useFolder, saveTabId: tabId, parts: [...ownFolder.split('/').filter(Boolean), ...(sub ? [sub] : [])] };
   });
   for (const [dir, count] of Object.entries(counters)) {
     const mine = queue.filter((q) => q.dir === dir);
@@ -1093,7 +1551,8 @@ async function saveBatch({ items }, tabId) {
   let done = 0;
   let failed = 0;
   let lastId = null;
-  const kinds = { image: 0, gif: 0, video: 0, videoSilent: 0, still: 0, sound: 0 };
+  const errors = [];
+  const kinds = { image: 0, gif: 0, video: 0, videoSilent: 0, mp3: 0, still: 0, sound: 0 };
   const placed = { folder: 0, flat: 0 };
   let inChosen = 0;
   let missedChosen = 0;
@@ -1137,7 +1596,30 @@ async function saveBatch({ items }, tabId) {
             (err) => /No sound/.test(String(err)) || note('sound', `not saved for one video: ${String((err && err.message) || err).slice(0, 80)}`)
           );
         }
-        if (item.sound) sounds.push(item);
+        if (item.sound) sounds.push({ ...item, folder: item.label || item.dir || '' });
+        else if (kind === 'mp3' && item.site === 'youtube') {
+          const vid = PinpickYouTube.videoIdOf(item);
+          if (vid) {
+            const folderLabel = item.label || item.dir || 'YouTube';
+            sounds.push({
+              site: 'youtube',
+              link: item.link || `https://www.youtube.com/watch?v=${vid}`,
+              handle: item.channel || item.handle || '',
+              savedAs: `${item.savedAs || item.leaf}.mp3`,
+              folder: folderLabel,
+              savedMp3: { videoId: vid, file: `${item.savedAs || item.leaf}.mp3`, downloadId: id, folder: folderLabel, at: Date.now() },
+              sound: {
+                id: `yt-${vid}`,
+                source: 'youtube',
+                kind: 'song',
+                title: item.title || `Video ${vid}`,
+                artist: item.channel || item.handle || '',
+                url: item.link || `https://www.youtube.com/watch?v=${vid}`,
+                trending: false,
+              },
+            });
+          }
+        }
         if (path) {
           inChosen++;
           chosenPath = path.split('/').slice(0, -1).join('/');
@@ -1151,6 +1633,7 @@ async function saveBatch({ items }, tabId) {
         if (inFolder === false) placed.flat++;
       } catch (err) {
         failed++;
+        errors.push(String((err && err.message) || err).slice(0, 160));
         console.warn('Pinpick: failed to save', item, err);
       }
       arriving.delete(item);
@@ -1171,9 +1654,12 @@ async function saveBatch({ items }, tabId) {
   }
   if (learned && twin) await learnIfSame(learned.id, rootPath(root), learned.parts).catch(() => {});
   if (lastId != null) chrome.storage.local.set({ pinpickLastFile: lastId }).catch(() => {});
+  const why = failed && errors[0] ? ` (${errors[0]})` : '';
   if (useFolder || folder.has) {
-    note('saved', `${total - failed} of ${total}: ${inChosen} in chosen folder${missedChosen ? `, ${missedChosen} to Downloads instead` : ''}${folder.has && !useFolder ? ' (folder needs OK)' : ''}`);
-  } else note('saved', `${total - failed} of ${total}${flatNow ? ' (no folders)' : ''}`);
+    note('saved', `${total - failed} of ${total}: ${inChosen} in chosen folder${missedChosen ? `, ${missedChosen} to Downloads instead` : ''}${folder.has && !useFolder ? ' (folder needs OK)' : ''}${why}`);
+  } else note('saved', `${total - failed} of ${total}${flatNow ? ' (no folders)' : ''}${why}`);
+  const ytOn = await chrome.permissions.contains({ origins: SITES.youtube.access }).catch(() => false);
+  const namedSound = sounds.map((it) => it.sound).find((s) => s && s.kind === 'song' && s.title) || null;
   return {
     folder: folder.has ? folder.name : null,
     inFolder: inChosen,
@@ -1184,8 +1670,11 @@ async function saveBatch({ items }, tabId) {
     flatNew: flatNow && !flat,
     ok: true,
     sounds: Math.max(soundCount, soundsSaved),
+    ytOn,
+    fullSong: ytOn && namedSound ? { id: namedSound.id, title: namedSound.title, artist: namedSound.artist || '' } : null,
     saved: total - failed,
     failed,
+    error: errors[0] || null,
     kinds: { ...kinds, video: kinds.video + kinds.videoSilent },
     silent: kinds.videoSilent,
     lastDownloadId: lastId,

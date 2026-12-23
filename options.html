@@ -34,6 +34,12 @@
   .choices { display:grid; gap:8px; }
   label.choice { display:flex; gap:12px; align-items:flex-start; padding: 11px 13px; border-radius: 12px; border:1px solid var(--line); cursor:pointer; }
   label.choice:has(input:checked) { border-color: var(--blue); background: var(--sel); }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chips label { position:relative; cursor:pointer; }
+  .chips input { position:absolute; opacity:0; pointer-events:none; }
+  .chips span { display:inline-flex; align-items:center; height:34px; padding:0 13px; border-radius:999px; border:1px solid var(--line); background:var(--field); font-size:13.5px; font-weight:600; }
+  .chips label:has(input:checked) span { border-color: var(--blue); background: var(--sel); color: var(--blue); }
+  .chips label:has(input:focus-visible) span { outline: 2px solid var(--blue); outline-offset: 1px; }
   label.choice input { margin: 3px 0 0; accent-color: var(--blue); }
   .choice b { font-weight: 600; display:block; }
   .choice span { color: var(--dim); font-size: 13.5px; }
@@ -91,9 +97,10 @@
       <label class="choice"><input type="checkbox" checked disabled><div><b>Pinterest</b><span>Always on</span></div></label>
       <label class="choice"><input type="checkbox" id="siteX"><div><b>X</b><span>Pick photos, videos and GIFs from posts on x.com. Your browser asks you to allow it.</span></div></label>
       <label class="choice"><input type="checkbox" id="siteInstagram"><div><b>Instagram</b><span>Pick posts and reels on instagram.com, and keep a link to the sound each reel uses. Your browser asks you to allow it.</span></div></label>
+      <label class="choice"><input type="checkbox" id="siteYouTube"><div><b>YouTube</b><span>Pick videos on youtube.com and save them as MP4 (up to 4K where available) or MP3. Your browser asks you to allow it.</span></div></label>
     </div>
     <p class="note" id="siteNote" hidden></p>
-    <p class="note">On X and Instagram, Pinpick reads the posts already loaded in your tab. If Instagram only loaded a cover, it reads that post's public page without your login. It never likes, shares, follows or posts, and it never sees your password.</p>
+    <p class="note">On X, Instagram and YouTube, Pinpick reads the posts and videos already loaded in your tab. If Instagram only loaded a cover, it reads that post's public page without your login. On YouTube it asks YouTube's player service for the video's public formats from an open YouTube tab without your login (<code>credentials: 'omit'</code>), and closes any quiet tab it had to open for that. It never likes, shares, follows or posts, and it never sees your password.</p>
     <p class="note"><a href="sounds.html">See your saved sounds</a></p>
   </div>
 
@@ -127,6 +134,43 @@
     </div>
   </div>
 
+  <div class="card" id="nameCardYouTube" hidden>
+    <h2>Folder name for YouTube</h2>
+    <div class="row">
+      <input type="text" id="rootYouTube" spellcheck="false" autocomplete="off" placeholder="YouTube">
+      <button id="resetYouTube">Reset</button>
+    </div>
+    <p class="note" id="noteYouTube"></p>
+    <h2 style="margin-top:18px">Save YouTube videos as</h2>
+    <div class="choices">
+      <label class="choice"><input type="radio" name="ytFormat" value="mp4"><div><b>MP4 video</b><span>Picture and sound together, in the best quality YouTube has (up to 4K where available).</span></div></label>
+      <label class="choice"><input type="radio" name="ytFormat" value="mp3"><div><b>MP3 audio</b><span>Just the sound, converted to MP3 in your browser on this Mac.</span></div></label>
+    </div>
+    <div id="ytVideoQualityRow">
+      <h2 style="margin-top:18px">MP4 quality</h2>
+      <div class="chips" role="radiogroup" aria-label="MP4 quality">
+        <label><input type="radio" name="ytVideoQuality" value="max"><span>Max</span></label>
+        <label><input type="radio" name="ytVideoQuality" value="2160"><span>2160p 4K</span></label>
+        <label><input type="radio" name="ytVideoQuality" value="1440"><span>1440p</span></label>
+        <label><input type="radio" name="ytVideoQuality" value="1080"><span>1080p</span></label>
+        <label><input type="radio" name="ytVideoQuality" value="720"><span>720p</span></label>
+        <label><input type="radio" name="ytVideoQuality" value="480"><span>480p</span></label>
+        <label><input type="radio" name="ytVideoQuality" value="360"><span>360p</span></label>
+      </div>
+      <p class="note">Max keeps the sharpest picture YouTube offers. Lower qualities download faster and take less space. A quality higher than a video has gives you the best it has.</p>
+    </div>
+    <div id="ytAudioQualityRow" hidden>
+      <h2 style="margin-top:18px">MP3 quality</h2>
+      <div class="chips" role="radiogroup" aria-label="MP3 quality">
+        <label><input type="radio" name="ytAudioQuality" value="320"><span>320 kbps</span></label>
+        <label><input type="radio" name="ytAudioQuality" value="256"><span>256 kbps</span></label>
+        <label><input type="radio" name="ytAudioQuality" value="192"><span>192 kbps</span></label>
+        <label><input type="radio" name="ytAudioQuality" value="128"><span>128 kbps</span></label>
+      </div>
+      <p class="note">YouTube's sound is converted to MP3 in your browser. 320 kbps keeps the most detail; 128 kbps makes smaller files.</p>
+    </div>
+  </div>
+
   <div class="card">
     <h2>Sort picks into</h2>
     <div class="choices">
@@ -137,7 +181,7 @@
         <div class="row" style="margin-top:8px"><input type="text" id="collection" spellcheck="false" autocomplete="off" placeholder="Brand moodboard"></div></div></label>
       <label class="choice"><input type="radio" name="layout" value="none"><div><b>No subfolders</b><span>Everything in one folder</span></div></label>
     </div>
-    <p class="note">Files are numbered in the order you picked them, carrying on from what's already in the folder, and named after the pin, like <code>01 Neon logo study.jpg</code>. A pin with no name at all gets your search instead: <code>02 ui animation.jpg</code>. X and Instagram picks start with who posted them: <code>03 @handle – First line of the post.mp4</code>.</p>
+    <p class="note">Files are numbered in the order you picked them, carrying on from what's already in the folder, and named after the pin, like <code>01 Neon logo study.jpg</code>. A pin with no name at all gets your search instead: <code>02 ui animation.jpg</code>. X and Instagram picks start with who posted them: <code>03 @handle – First line of the post.mp4</code>. YouTube picks are named after the video: <code>04 How it works.mp4</code>.</p>
   </div>
 
   <div class="card">
@@ -148,6 +192,17 @@
       <label class="choice"><input type="checkbox" id="boardAuto"><div><b>Start with the board named after your search</b><span>Searching “ui animation” picks your “ui animation” board, or offers to make it. You'll see it on the button before anything is saved.</span></div></label>
     </div>
     <p class="note">Pinpick saves through your logged-in Pinterest tab. It never sees your password.</p>
+  </div>
+
+  <div class="card" id="backupCard">
+    <h2>Backup &amp; transfer</h2>
+    <p class="note" style="margin-top:0">Move your sounds, collections, folder counters, board choices and settings to another browser or Mac. Browser site permissions (X, Instagram, YouTube) are switched on separately above.</p>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="importBackup">Import backup…</button>
+      <button id="exportBackup">Export backup</button>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
+    </div>
+    <p class="note" id="backupNote" hidden></p>
   </div>
 
   <div class="card">
