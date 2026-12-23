@@ -16,21 +16,121 @@ async function change(id, patch) {
   await chrome.storage.local.set({ pinpickSounds: pinpickSounds.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
 }
 
-// One sound plays at a time: a reel for Shazam to listen to, or a preview of a song.
+// ---- The player: one sound at a time, with its controls at the bottom of the page ----
 const player = new Audio();
-let playing = ''; // the id of the row being heard
-let naming = null; // { id, text, say, picks }: the row being named
-function hush() {
+player.volume = Number(localStorage.volume ?? 1);
+let heard = null; // { id, title, note }: what the player holds. The id is the sound's, plus "-preview" for a song.
+let waiting = ''; // the id of a reel being fetched
+let naming = null; // { id, text, failed, picks, fresh }: the row being named
+const reelOf = new Map(); // sound id -> the address of a reel that uses it
+const reelsOf = (s) => s.from.map((f) => f.link).filter((link) => /\/p\//.test(link));
+
+function stop() {
+  waiting = '';
+  heard = null;
   player.pause();
-  playing = '';
+  player.removeAttribute('src');
+  paintPlayer();
 }
-player.addEventListener('ended', () => (hush(), paint()));
-async function play(id, url, loop) {
+async function start(next, url, loop) {
+  heard = next;
   player.src = url;
   player.loop = loop;
-  await player.play();
-  playing = id;
+  paintPlayer();
+  // Pausing before it has started isn't a failure: it's held, ready to play.
+  await player.play().catch((err) => {
+    if (err.name !== 'AbortError') throw err;
+  });
 }
+const resume = () => (heard ? player.play().catch(() => {}) : Promise.resolve());
+// Play a reel that uses this sound. True once it plays.
+async function playReel(s) {
+  if (heard && heard.id === s.id) {
+    await resume();
+    return true;
+  }
+  stop();
+  waiting = s.id;
+  paintPlayer();
+  let url = reelOf.get(s.id) || null;
+  for (const link of url ? [] : reelsOf(s).slice(0, 3)) {
+    url = ((await chrome.runtime.sendMessage({ type: 'pinpick:hear', link }).catch(() => null)) || {}).url;
+    if (url || waiting !== s.id) break;
+  }
+  if (waiting !== s.id) return null; // stopped, or another one was started
+  waiting = '';
+  const song = songIn(s);
+  try {
+    if (!url) throw new Error('no video');
+    reelOf.set(s.id, url);
+    await start({ id: s.id, title: song ? song.title : s.title || 'Original audio', note: `${s.from[0].handle ? `@${s.from[0].handle}'s reel` : 'The reel'}, on repeat` }, url, true);
+    return true;
+  } catch (_) {
+    if (!heard || heard.id !== s.id) return null;
+    reelOf.delete(s.id);
+    stop();
+    return false;
+  }
+}
+const PLAY = 'M8 5.5v13l11-6.5z';
+const PAUSE = 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z';
+const icon = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
+// Only touches the controls, so a name being typed is left alone.
+function paintPlayer() {
+  const on = (id) => !!heard && heard.id === id && !player.paused;
+  document.querySelectorAll('[data-play]').forEach((b) => {
+    const id = b.dataset.play;
+    const now = on(id);
+    if (b.classList.contains('round')) {
+      b.innerHTML = icon(now ? PAUSE : PLAY);
+      b.classList.toggle('on', now);
+      b.classList.toggle('wait', waiting === id);
+      b.title = now ? 'Pause' : 'Play the reel';
+      b.setAttribute('aria-label', b.title);
+    } else b.textContent = b.dataset.words.split('|')[now ? 1 : 0];
+  });
+  const say = document.querySelector('.say');
+  if (say && naming) {
+    say.textContent = naming.failed
+      ? "The reel couldn't be played here. Open it on Instagram, click Shazam there, then type the song it finds."
+      : waiting === naming.id
+        ? 'Loading the reel…'
+        : on(naming.id)
+          ? 'Playing on repeat. Click Shazam in your toolbar, then type the song it finds.'
+          : 'Paused. Play it, click Shazam in your toolbar, then type the song it finds.';
+  }
+  $('player').hidden = !heard;
+  document.body.classList.toggle('playing', !!heard);
+  if (!heard) return;
+  $('pTitle').textContent = heard.title;
+  $('pNote').textContent = heard.note;
+  $('pToggle').innerHTML = icon(player.paused ? PLAY : PAUSE);
+  $('pToggle').title = player.paused ? 'Play' : 'Pause';
+  $('pToggle').setAttribute('aria-label', $('pToggle').title);
+  paintTime();
+}
+function paintTime() {
+  const long = Number.isFinite(player.duration) ? player.duration : 0;
+  $('pTime').textContent = `${clock(player.currentTime * 1000)} / ${clock(long * 1000)}`;
+  $('pSeek').max = long || 1;
+  $('pSeek').value = player.currentTime;
+}
+player.addEventListener('play', () => heard || player.pause()); // never a sound without its controls
+['play', 'pause'].forEach((type) => player.addEventListener(type, paintPlayer));
+['timeupdate', 'loadedmetadata'].forEach((type) => player.addEventListener(type, () => heard && paintTime()));
+player.addEventListener('ended', stop);
+$('pToggle').addEventListener('click', () => (player.paused ? resume() : player.pause()));
+$('pStop').addEventListener('click', stop);
+$('pSeek').addEventListener('input', () => (player.currentTime = Number($('pSeek').value)));
+$('pVolume').value = player.volume;
+$('pVolume').addEventListener('input', () => (localStorage.volume = player.volume = Number($('pVolume').value)));
+// Going to another tab pauses it. Shazam's own window opens over this one, so it can still listen.
+document.addEventListener('visibilitychange', () => document.hidden && player.pause());
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (naming) stopNaming();
+  else stop();
+});
 
 const day = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -61,12 +161,12 @@ function fullSong(s, song) {
     if (m.ms) add(clock(m.ms));
     if (m.preview) {
       const id = `${s.id}-preview`;
-      const b = el('button', 'text', playing === id ? 'Stop' : 'Preview');
-      b.onclick = async () => {
-        const was = playing === id;
-        hush();
-        if (!was) await play(id, m.preview, false).catch(() => {});
-        paint();
+      const b = el('button', 'text');
+      Object.assign(b.dataset, { play: id, words: 'Preview|Stop' });
+      b.onclick = () => {
+        const was = heard && heard.id === id;
+        stop();
+        if (!was) start({ id, title: m.title, note: `${m.artist} · preview from Apple` }, m.preview, false).catch(() => {});
       };
       add(b);
     }
@@ -82,44 +182,35 @@ function fullSong(s, song) {
 // ---- Naming an original sound, with Shazam's help ----
 // Shazam's extension listens to the tab you're on. So play the reel here, and note what it says.
 function stopNaming() {
+  const { id } = naming || {};
   naming = null;
-  hush();
+  if (waiting === id || (heard && heard.id === id)) stop();
   paint();
 }
 async function startNaming(s) {
-  hush();
-  const mine = (naming = { id: s.id, text: '', say: 'Loading the reel…', picks: [] });
+  const mine = (naming = { id: s.id, text: '', failed: false, picks: [], fresh: true });
   paint();
-  let url = null;
-  for (const { link } of s.from.filter((f) => /\/p\//.test(f.link)).slice(0, 3)) {
-    url = ((await chrome.runtime.sendMessage({ type: 'pinpick:hear', link }).catch(() => null)) || {}).url;
-    if (url || naming !== mine) break;
-  }
+  const plays = await playReel(s);
   if (naming !== mine) return;
-  try {
-    if (!url) throw new Error('no video');
-    await play(s.id, url, true);
-    mine.say = 'Playing on repeat. Click Shazam in your toolbar, then type the song it finds.';
-  } catch (_) {
-    mine.say = "The reel couldn't be played here. Open it on Instagram, click Shazam there, then type the song it finds.";
-  }
-  if (naming === mine) paint();
-  else hush();
+  mine.failed = plays === false;
+  paintPlayer();
 }
+// Done naming: keep the song, or remember that Shazam didn't find one. Either way the row closes.
 async function setName(s, song) {
-  if (!song.title) return;
-  naming = null;
-  hush();
-  await change(s.id, { named: { title: song.title, artist: song.artist }, match: song.url ? song : null });
+  const found = song && song.title;
+  stopNaming();
+  await change(s.id, found ? { named: { title: song.title, artist: song.artist }, noSong: false, match: song.url ? song : null } : { named: null, noSong: !s.named, match: null });
 }
 let typing = null;
 function namePanel(s) {
   const box = el('form', 'naming');
   const input = Object.assign(el('input'), { value: naming.text, placeholder: 'Song – Artist', autocomplete: 'off', spellcheck: false });
   input.setAttribute('aria-label', 'Which song is it?');
+  const saveWords = () => (input.value.trim() ? 'Save' : s.named ? 'Remove name' : 'No song found');
   input.oninput = () => {
     const mine = naming;
     mine.text = input.value;
+    save.textContent = saveWords();
     clearTimeout(typing);
     if (finder && input.value.trim().length > 2)
       typing = setTimeout(async () => {
@@ -134,6 +225,12 @@ function namePanel(s) {
     e.preventDefault();
     setName(s, PinpickSongs.parse(input.value));
   };
+  const save = Object.assign(el('button', 'btn primary', saveWords()), { type: 'submit' });
+  const hear = Object.assign(el('button'), { type: 'button' });
+  Object.assign(hear.dataset, { play: s.id, words: 'Play|Pause' });
+  hear.onclick = () => togglePlay(s);
+  const cancel = Object.assign(el('button', '', 'Cancel'), { type: 'button', title: 'Close without changing anything (Esc)' });
+  cancel.onclick = stopNaming;
   const picks = el('div', 'picks');
   for (const p of naming.picks) {
     const b = Object.assign(el('button', '', `${p.title} – ${p.artist}`), { type: 'button' });
@@ -141,8 +238,8 @@ function namePanel(s) {
     picks.append(b);
   }
   const line = el('div', 'line');
-  line.append(input, Object.assign(el('button', 'btn primary', 'Save'), { type: 'submit' }));
-  const say = el('div', 'say', naming.say);
+  line.append(input, save, hear, cancel);
+  const say = el('div', 'say');
   say.setAttribute('aria-live', 'polite');
   box.append(say, line, ...(naming.picks.length ? [picks] : []));
   return box;
@@ -177,6 +274,25 @@ async function paintFinder() {
     : "Turn on Song Finder to get each song's length, a preview and a link to buy it. Pinpick sends song titles and artists to Apple's song search.";
 }
 
+function togglePlay(s) {
+  if (heard && heard.id === s.id && !player.paused) player.pause();
+  else if (waiting === s.id) stop();
+  else
+    playReel(s).then((plays) => {
+      if (plays !== false) return;
+      if (naming && naming.id === s.id) naming.failed = true;
+      flash("That reel couldn't be played here. Open the post on Instagram instead.");
+      paintPlayer();
+    });
+}
+let flashing = null;
+function flash(text) {
+  $('flash').textContent = text;
+  $('flash').hidden = false;
+  clearTimeout(flashing);
+  flashing = setTimeout(() => ($('flash').hidden = true), 5000);
+}
+
 function row(s) {
   const li = el('li');
   const what = el('div', 'what');
@@ -184,13 +300,14 @@ function row(s) {
   const song = songIn(s);
   title.append(el('span', '', song ? song.title : s.title || 'Original audio'));
   if (s.trending) Object.assign(title.appendChild(el('span', 'hot', 'Trending')), { title: `Instagram marked it as trending when you saved it, ${day(s.savedAt)}` });
-  what.append(title, el('div', 'by', (s.named ? [s.named.artist, `in @${s.artist}'s original audio`] : [s.kind === 'original' && s.artist ? `@${s.artist}` : s.artist, s.kind === 'original' ? 'original audio' : '']).filter(Boolean).join(' · ')));
+  what.append(title, el('div', 'by', (s.named ? [s.named.artist, `in @${s.artist}'s original audio`] : [s.kind === 'original' && s.artist ? `@${s.artist}` : s.artist, s.kind === 'original' ? 'original audio' : '', s.noSong ? 'no song found' : '']).filter(Boolean).join(' · ')));
   const [last] = s.from;
   if (last) {
     const whole = last.link === s.url; // saved from the sound's own page
-    const from = el('div', 'from', whole ? 'Saved in full as ' : 'Used in ');
+    const from = el('div', 'from used');
+    from.append(el('span', '', whole ? 'Saved in full as ' : 'Used in '));
     from.append(Object.assign(el('a', '', last.file), { href: last.link, target: '_blank', rel: 'noreferrer', title: whole ? 'Open the sound on Instagram' : 'Open the post on Instagram' }));
-    from.append(s.from.length > 1 ? ` and ${s.from.length - 1} more` : '', ` · ${day(s.savedAt)}`);
+    from.append(el('span', '', `${s.from.length > 1 ? ` and ${s.from.length - 1} more` : ''} · ${day(s.savedAt)}`));
     what.append(from);
   }
   const acts = el('div', 'acts');
@@ -199,18 +316,27 @@ function row(s) {
   const remove = Object.assign(el('button', 'remove', '✕'), { title: 'Remove from this list' });
   remove.setAttribute('aria-label', `Remove ${s.title}`);
   remove.onclick = async () => {
+    if (heard && heard.id.startsWith(s.id)) stop();
+    if (naming && naming.id === s.id) naming = null;
     const { pinpickSounds = [] } = await chrome.storage.local.get('pinpickSounds');
     await chrome.storage.local.set({ pinpickSounds: pinpickSounds.filter((x) => x.id !== s.id) });
   };
   if (s.kind === 'original' && s.from.some((f) => /\/p\//.test(f.link))) {
-    const name = Object.assign(el('button', '', s.named ? 'Rename' : 'Name it'), { title: 'Play it for Shazam, and note which song it is' });
+    const name = Object.assign(el('button', '', s.named ? 'Rename' : s.noSong ? 'Try again' : 'Name it'), { title: 'Play it for Shazam, and note which song it is' });
     name.setAttribute('aria-expanded', String(!!naming && naming.id === s.id));
     name.onclick = () => (naming && naming.id === s.id ? stopNaming() : startNaming(s));
     acts.append(name);
   }
   acts.append(copyBtn, Object.assign(el('a', 'btn primary', 'Open'), { href: s.url, target: '_blank', rel: 'noreferrer' }), remove);
+  if (reelsOf(s).length) {
+    const b = el('button', 'round');
+    b.dataset.play = s.id;
+    b.onclick = () => togglePlay(s);
+    li.append(b);
+  }
   li.append(what, acts);
   if (song) li.append(fullSong(s, song));
+  li.classList.toggle('plays', !!reelsOf(s).length);
   if (naming && naming.id === s.id) li.append(namePanel(s));
   return li;
 }
@@ -222,10 +348,12 @@ function paint() {
   const typingNow = document.activeElement && document.activeElement.closest('.naming') && document.activeElement.selectionStart;
   $('list').replaceChildren(...now.map(row));
   const field = $('list').querySelector('.naming input');
-  if (field && (typingNow != null || (naming && !naming.text))) {
+  if (field && (typingNow != null || naming.fresh)) {
+    naming.fresh = false;
     field.focus();
     if (typingNow != null) field.setSelectionRange(typingNow, typingNow);
   }
+  paintPlayer();
   $('empty').hidden = !!now.length;
   $('empty').textContent = sounds.length ? 'No sounds match.' : 'Nothing here yet. Save a reel from Instagram, and the sound it uses shows up here with a link.';
 }

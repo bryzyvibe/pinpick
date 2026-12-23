@@ -47,6 +47,27 @@
   .naming input { background:var(--card); border-color:var(--line); min-width:0; }
   .picks { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
   .picks button { font-weight:500; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+  .plays .full { padding-left:52px; }
+  .used { display:flex; }
+  .used a { overflow:hidden; text-overflow:ellipsis; }
+  .used span { flex:none; white-space:pre; }
+  .round { flex:none; width:38px; height:38px; padding:0; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; }
+  .round svg { width:19px; height:19px; }
+  .round.on { background:var(--blue); color:#fff; }
+  .round.wait { animation: wait 1s ease-in-out infinite; }
+  @keyframes wait { 50% { opacity:.4; } }
+  body.playing main { padding-bottom: 140px; }
+  #player { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); width:min(712px, calc(100vw - 32px)); display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:18px; background:var(--card); border:1px solid var(--line); box-shadow:0 12px 40px rgba(0,0,0,.18); }
+  #player .now { flex:0 1 190px; min-width:0; }
+  #player .now div { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
+  #pTitle { font-weight:600; }
+  #pNote, #pTime { color:var(--dim); font-size:13px; }
+  #pTime { font-variant-numeric:tabular-nums; white-space:nowrap; }
+  input[type=range] { accent-color:var(--blue); padding:0; border:0; background:none; min-width:0; height:20px; }
+  #pSeek { flex:1 1 120px; }
+  #pVolume { flex:0 0 72px; }
+  #flash { position:fixed; left:50%; bottom:92px; transform:translateX(-50%); max-width:calc(100vw - 32px); padding:10px 16px; border-radius:12px; background:var(--ink); color:var(--bg); font-size:14px; }
+  @media (max-width: 600px) { #pVolume { display:none; } .naming .line { flex-wrap:wrap; } .naming input { flex-basis:100%; } }
   @media (max-width: 600px) { .what { flex-basis:100%; } }
 </style>
 </head>
@@ -65,6 +86,15 @@
   <ul id="list" hidden></ul>
   <div class="empty" id="empty" hidden></div>
 </main>
+<div id="flash" role="status" hidden></div>
+<div id="player" role="region" aria-label="Player" hidden>
+  <button class="round" id="pToggle"></button>
+  <div class="now"><div id="pTitle"></div><div id="pNote"></div></div>
+  <input type="range" id="pSeek" min="0" step="0.1" value="0" aria-label="Position">
+  <span id="pTime"></span>
+  <input type="range" id="pVolume" min="0" max="1" step="0.05" aria-label="Volume" title="Volume">
+  <button id="pStop" title="Stop and close (Esc)">Stop</button>
+</div>
 <script src="songs.js"></script>
 <script src="sounds.js"></script>
 </body>

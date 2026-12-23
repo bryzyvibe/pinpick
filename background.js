@@ -295,6 +295,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return;
   }
 
+  // A small copy of a pick's picture, for the list of picks on another site.
+  if (msg.type === 'pinpick:thumb') {
+    (async () => {
+      if (!/^https:\/\/(?:[\w-]+\.)+(?:pinimg\.com|twimg\.com|cdninstagram\.com|fbcdn\.net)\//.test(msg.url || '')) return {};
+      const res = await fetch(msg.url, { credentials: 'omit', signal: AbortSignal.timeout(10000) });
+      const type = res.headers.get('content-type') || '';
+      if (!res.ok || !/^image\//.test(type)) return {};
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.length > 3e6) return {};
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      return { data: `data:${type};base64,${btoa(bin)}` };
+    })().then(sendResponse, () => sendResponse({}));
+    return true;
+  }
+
   // The Sounds page plays a reel so Shazam can listen: its video, from the post's public page.
   if (msg.type === 'pinpick:hear') {
     publicPost(((msg.link || '').match(/\/p\/([\w-]+)/) || [])[1]).then(

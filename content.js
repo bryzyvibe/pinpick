@@ -27,6 +27,9 @@
   const STORE_KEY = 'pinpickTray';
   const TOPIC_KEY = 'pinpick:topic';
 
+  const SITE_NAMES = { pinterest: 'Pinterest', x: 'X', instagram: 'Instagram' };
+  const siteOf = (it) => it.site || 'pinterest'; // picks from before other sites were added
+
   const state = {
     active: false,
     busy: false,
@@ -153,6 +156,7 @@
       site: S.id,
       ...S.describe(scope, media, pageId),
       topic: currentTopic(),
+      page: location.href, // to find it again from the list of picks
       day: today(),
       folder: `${currentTopic()} ${today()}`, // kept for picks saved by older versions
     };
@@ -481,6 +485,7 @@
     (e) => {
       if (popOpen() && !fromToolbar(e)) closePop();
       if (cpopOpen() && !fromToolbar(e)) closeCPop();
+      if (tpopOpen() && !fromToolbar(e)) closeTPop();
       if (!state.active || passThrough || e.button !== 0 || fromToolbar(e)) return;
       const tile = tileFrom(e.target);
       if (!tile) return;
@@ -562,6 +567,11 @@
     (e) => {
       const t = (e.composedPath && e.composedPath()[0]) || e.target; // see inside Pinpick's own popover too
       const typing = t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName || ''));
+      if (e.key === 'Escape' && tpopOpen()) {
+        swallow(e);
+        closeTPop();
+        return;
+      }
       if (typing || !state.active) return;
       if (e.key === 'Escape') {
         swallow(e);
@@ -624,6 +634,10 @@
       .primary:hover { background: #2B95FF; }
       .primary:disabled { background: rgba(255,255,255,.08); color: rgba(255,255,255,.36); cursor: default; transform: none; }
       .added { color: #64D2FF; }
+      button.count { display: inline-block; line-height: 34px; }
+      .count:not(.can) { pointer-events: auto; cursor: default; background: none !important; transform: none !important; }
+      .count .from { margin-left: 5px; color: #64D2FF; }
+      .count .chev { width: 11px; height: 11px; margin-left: 5px; opacity: .55; vertical-align: -1px; }
       .count { padding: 0 12px; min-width: 104px; text-align: center; white-space: nowrap; color: rgba(255,255,255,.62);
         font-variant-numeric: tabular-nums; }
       .count b { color: #fff; font-weight: 600; margin-right: 5px; }
@@ -713,6 +727,32 @@
       .seg button.sel { color: #fff; background: rgba(255,255,255,.17); box-shadow: 0 1px 3px rgba(0,0,0,.25); }
       .seg .t { overflow: hidden; text-overflow: ellipsis; }
       .places button { flex: 1 1 0; }
+      /* "Your picks": what's in the tray, and where each one came from */
+      .tpop { left: 50%; right: auto; width: 348px; margin-left: -174px; max-height: min(520px, 76vh); transform-origin: 50% 100%; }
+      .tpop > :not(.tlist) { flex: none; }
+      .tsites { margin: 0 0 4px; }
+      .tlist { overflow-y: auto; overscroll-behavior: contain; }
+      .tlist::-webkit-scrollbar { width: 6px; }
+      .tlist::-webkit-scrollbar-thumb { background: rgba(255,255,255,.18); border-radius: 3px; }
+      .tgroup { padding: 8px; }
+      .tgroup + .tgroup { border-top: 1px solid rgba(255,255,255,.08); }
+      .thead { display: flex; align-items: center; gap: 2px; margin-bottom: 8px; }
+      .thead .where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; color: rgba(255,255,255,.55); }
+      .thead .where b { color: #fff; font-weight: 600; }
+      .thead button { height: 26px; padding: 0 9px; font-size: 12px; color: rgba(255,255,255,.7); }
+      .thead button:hover { color: #fff; }
+      .tgrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+      .tpick { position: relative; aspect-ratio: 1; }
+      .tpick a { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 9px; overflow: hidden;
+        background: rgba(255,255,255,.08); color: rgba(255,255,255,.6); font-size: 11px; text-decoration: none; }
+      .tpick a:focus-visible { outline: 2px solid #0A84FF; outline-offset: 1px; }
+      .tpick img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .tpick .vid { position: absolute; left: 5px; bottom: 5px; width: 13px; height: 13px; color: #fff; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); pointer-events: none; }
+      .tpick button { position: absolute; top: -4px; right: -4px; width: 20px; height: 20px; padding: 0; justify-content: center;
+        background: #3A3A3C; color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); opacity: 0; }
+      .tpick:hover button, .tpick button:focus-visible { opacity: 1; }
+      .tpick button svg { width: 10px; height: 10px; }
+      @media (hover: none) { .tpick button { opacity: 1; } }
       .cnote { padding: 7px 8px 0; font-size: 11.5px; line-height: 1.4; color: rgba(255,255,255,.45); white-space: normal; }
       .cnote.warn { color: #FF9F0A; }
       .pop-head .link { height: 24px; margin: -5px -6px -5px 0; padding: 0 9px; font-size: 12px; font-weight: 500; color: rgba(255,255,255,.55); }
@@ -744,7 +784,7 @@
         </button>
         <button data-act="done">Done</button>
         <div class="sep" data-part="sep1"></div>
-        <div class="count" aria-live="polite">Select ${S.items}</div>
+        <button class="count" data-act="picks" aria-live="polite" aria-haspopup="dialog">Select ${S.items}</button>
         <div class="sep" data-part="sep2"></div>
         <button data-act="addpin" title="Add the pin on this page">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
@@ -786,6 +826,14 @@
           <button class="tog" role="switch" data-pref="boardSecret">Make new boards secret<i></i></button>
           <button class="tog" role="switch" data-pref="boardAuto">Use the board named like my search<i></i></button>
         </div>
+      </div>
+      <div class="pop tpop" hidden role="dialog" aria-label="Your picks">
+        <div class="pop-head">Your picks
+          <button class="link" data-act="clear" title="Take every pick off the list">Clear all</button>
+        </div>
+        <div class="seg tsites" role="group" aria-label="Show picks from"></div>
+        <div class="tlist"></div>
+        <div class="cnote">Picks are kept in one list for all your tabs, until you download or clear them.</div>
       </div>
       <div class="pop cpop" hidden role="dialog" aria-label="Where picks go">
         <div class="pop-head">Save picks into
@@ -869,6 +917,7 @@
     else if (act === 'sounds') chrome.runtime.sendMessage({ type: 'pinpick:sounds' }).catch(() => {});
     else if (act === 'savesound') saveSound();
     else if (act === 'download') download();
+    else if (act === 'picks') (tpopOpen() ? closeTPop() : openTPop());
     else if (act === 'board') (popOpen() ? closePop() : openPop());
     else if (act === 'dest') (cpopOpen() ? closeCPop() : openCPop());
   }
@@ -941,6 +990,19 @@
     countEl.className = 'count' + (cls ? ' ' + cls : '');
     countEl.innerHTML = html;
   }
+  // "3 picked", and which site they're from when it isn't this one.
+  const CHEV = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14l5-5 5 5"/></svg>';
+  function paintCount(n, on) {
+    if (!n) {
+      setStatus(`Select ${S.items}`);
+      countEl.title = '';
+      return;
+    }
+    const sites = [...new Set([...state.tray.values()].map(siteOf))];
+    const from = sites.length > 1 ? `${sites.length} sites` : sites[0] !== S.id ? SITE_NAMES[sites[0]] || sites[0] : '';
+    setStatus(`<b>${n}</b>${on ? 'selected' : 'picked'}${from ? `<span class="from">${from}</span>` : ''}${CHEV}`, 'can');
+    countEl.title = "See your picks and where they're from";
+  }
 
   function render() {
     const n = state.tray.size;
@@ -965,6 +1027,7 @@
     btn.dest.disabled = state.busy;
     if (showTray) paintDest();
     else closeCPop();
+    if (tpopOpen()) (n && !state.busy ? paintTPop() : closeTPop());
     const chip = showTray && canBoards();
     btn.board.hidden = !chip;
     btn.board.disabled = state.busy;
@@ -984,7 +1047,7 @@
     btn.done.style.opacity = state.busy ? '.35' : '';
     if (!state.busy) dlLabel.textContent = n > 1 ? `Download ${n}` : 'Download';
     if (!state.busy && !flashTimer) {
-      setStatus(n ? `<b>${n}</b>${on ? 'selected' : 'picked'}` : `Select ${S.items}`);
+      paintCount(n, on);
     }
   }
 
@@ -1220,6 +1283,7 @@
 
   function openPop() {
     closeCPop();
+    closeTPop();
     hintEl.classList.remove('show');
     pop.hidden = false;
     btn.board.setAttribute('aria-expanded', 'true');
@@ -1293,6 +1357,146 @@
   });
 
   // ---------------------------------------------------------------------------
+  // Your picks: everything on the list, from every tab, by site and page
+  // ---------------------------------------------------------------------------
+  const tpop = $('.tpop');
+  const tList = $('.tlist');
+  const tSites = $('.tsites');
+  let tSite = ''; // show one site's picks, or '' for all
+  let tShown = ''; // what's drawn now, so nothing flickers when nothing changed
+  const X_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  const VID_ICON = '<svg class="vid" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg>';
+
+  function tpopOpen() {
+    return !tpop.hidden;
+  }
+  function openTPop() {
+    if (!state.tray.size || state.busy || !countEl.classList.contains('can')) return;
+    closePop();
+    closeCPop();
+    hintEl.classList.remove('show');
+    tSite = '';
+    tShown = '';
+    tpop.hidden = false;
+    countEl.setAttribute('aria-expanded', 'true');
+    paintTPop();
+  }
+  function closeTPop() {
+    if (tpop.hidden) return;
+    tpop.hidden = true;
+    countEl.setAttribute('aria-expanded', 'false');
+  }
+  function dropPicks(ids) {
+    ids.forEach((id) => state.tray.delete(id));
+    loadTray([...state.tray.values()]);
+    persist();
+  }
+
+  // A small version of the picture where the site has one.
+  const smallSrc = (it) =>
+    String(it.poster || it.src || '')
+      .replace(/(i\.pinimg\.com\/)(?:originals|\d+x\d*(?:_RS)?)\//, '$1236x/')
+      .replace(/(pbs\.twimg\.com\/.*[?&]name=)\w+/, '$1small');
+  const linkOf = (it) => {
+    const link = it.link || (/^\d+$/.test(String(it.pinId || '')) ? `https://www.pinterest.com/pin/${it.pinId}/` : it.page);
+    return /^https:\/\//.test(link || '') ? link : null;
+  };
+  function thumb(it) {
+    const cell = document.createElement('div');
+    cell.className = 'tpick';
+    const a = document.createElement('a');
+    const link = linkOf(it);
+    if (link) Object.assign(a, { href: link, target: '_blank', rel: 'noreferrer' });
+    const name = String(it.text || it.title || it.alt || S.item).split('\n')[0].slice(0, 90);
+    a.title = `${it.handle ? `@${it.handle}: ` : ''}${name}${link ? '\nOpen in a new tab' : ''}`;
+    const img = new Image();
+    img.alt = name;
+    const src = smallSrc(it);
+    // Some sites don't let their pictures show on another site: Pinpick fetches a copy then.
+    img.onerror = async () => {
+      img.onerror = () => a.replaceChildren(SITE_NAMES[siteOf(it)] || '');
+      const r = await chrome.runtime.sendMessage({ type: 'pinpick:thumb', url: src }).catch(() => null);
+      if (r && r.data) img.src = r.data;
+      else img.onerror();
+    };
+    if (src) img.src = src;
+    else img.onerror();
+    a.append(img);
+    const x = document.createElement('button');
+    x.innerHTML = X_ICON;
+    x.title = 'Take it off the list';
+    x.setAttribute('aria-label', `Remove ${name}`);
+    x.addEventListener('click', () => dropPicks([it.id]));
+    cell.append(a, x);
+    if (it.isVideo) x.insertAdjacentHTML('beforebegin', VID_ICON);
+    return cell;
+  }
+
+  function paintTPop() {
+    const all = [...state.tray.values()];
+    const count = new Map();
+    all.forEach((it) => count.set(siteOf(it), (count.get(siteOf(it)) || 0) + 1));
+    if (!count.has(tSite)) tSite = '';
+    const now = `${tSite}|${all.map((it) => it.id).join()}`;
+    if (now === tShown) return;
+    tShown = now;
+
+    tSites.hidden = count.size < 2;
+    tSites.replaceChildren(
+      ...[['', all.length], ...count].map(([site, n]) => {
+        const b = document.createElement('button');
+        b.textContent = `${site ? SITE_NAMES[site] || site : 'All'} ${n}`;
+        b.classList.toggle('sel', site === tSite);
+        b.setAttribute('aria-pressed', String(site === tSite));
+        b.addEventListener('click', () => {
+          tSite = site;
+          paintTPop();
+        });
+        return b;
+      })
+    );
+
+    // One group per page you picked from, the latest first.
+    const groups = new Map();
+    for (const it of all) {
+      if (tSite && siteOf(it) !== tSite) continue;
+      const topic = it.topic || String(it.folder || '').replace(/ \d{4}-\d{2}-\d{2}$/, '') || 'Pins';
+      const key = `${siteOf(it)}|${topic}`;
+      if (!groups.has(key)) groups.set(key, { site: siteOf(it), topic, items: [] });
+      groups.get(key).items.push(it);
+    }
+    const act = (label, title, go) => {
+      const b = document.createElement('button');
+      Object.assign(b, { textContent: label, title });
+      b.addEventListener('click', go);
+      return b;
+    };
+    const top = tList.scrollTop;
+    tList.replaceChildren(
+      ...[...groups.values()].reverse().map(({ site, topic, items }) => {
+        const group = document.createElement('div');
+        group.className = 'tgroup';
+        const head = document.createElement('div');
+        head.className = 'thead';
+        const where = document.createElement('div');
+        where.className = 'where';
+        where.innerHTML = `<b>${escHtml(SITE_NAMES[site] || site)}</b> · ${escHtml(topic)} · ${items.length}`;
+        head.append(where, act('Remove', 'Take these off the list', () => dropPicks(items.map((it) => it.id))));
+        if (groups.size > 1) head.append(act('Download', 'Download only these', () => download(items)));
+        const grid = document.createElement('div');
+        grid.className = 'tgrid';
+        grid.append(...[...items].reverse().map(thumb));
+        group.append(head, grid);
+        return group;
+      })
+    );
+    tList.scrollTop = top;
+  }
+  root.addEventListener('pointerdown', (e) => {
+    if (tpopOpen() && !e.composedPath().includes(tpop) && !e.composedPath().includes(countEl)) closeTPop();
+  });
+
+  // ---------------------------------------------------------------------------
   // Where picks go: a folder per search (the usual), or a collection the user named.
   // ---------------------------------------------------------------------------
   let destPrefs = { layout: 'search-date', collection: '', collections: [], prevLayout: '', root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', place: '' };
@@ -1353,6 +1557,7 @@
   }
   function openCPop() {
     closePop();
+    closeTPop();
     hintEl.classList.remove('show');
     cpop.hidden = false;
     btn.dest.setAttribute('aria-expanded', 'true');
@@ -1603,6 +1808,7 @@
       ? items.filter((it) => /^\d+$/.test(String(it.pinId || '')) && !(choice.id && it.savedTo === choice.id))
       : [];
     closePop();
+    closeTPop();
     state.busy = true;
     clearTimeout(flashTimer);
     flashTimer = null;

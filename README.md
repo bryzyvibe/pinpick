@@ -71,7 +71,7 @@ There are three ways to get the audio itself:
 - **A creator's whole original sound**: open the sound from the Sounds page and press **Save sound** in Pinpick's bar. The button shows when Instagram allows that sound to be downloaded.
 - **A whole song**: Instagram's website only plays a 30-second preview of licensed songs, and Pinpick doesn't download them. The Sounds page links to the full track on Spotify, Apple Music and YouTube Music. Turn on **Song Finder** there and each song also gets its length, a preview and a link to buy it from the iTunes Store.
 
-Some reels have a song under a plain "Original audio" label. Press **Name it** on the Sounds page: Pinpick plays the reel, you click the Shazam extension in your toolbar, and type the song it finds.
+Some reels have a song under a plain "Original audio" label. Press **Name it** on the Sounds page: Pinpick plays the reel, you click the Shazam extension in your toolbar, and type the song it finds, or press **No song found**.
 
 ## Where picks go
 

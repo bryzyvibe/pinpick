@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.16.0
+
+- **Your picks**: click "3 picked" in the bar to see what you've picked, from every tab, grouped by site and page. Open a pick, take it off the list, or download one group. When your picks are from another site, the bar says which.
+- The Sounds page has a player: play any saved reel, with pause, position, volume and Stop. Esc stops it too, and it pauses when you go to another tab.
+- **Name it** closes properly: save the song, press **No song found**, or cancel.
+
 ## 1.15.0
 
 - **Name it**: find out which song is in an "Original audio" sound. Pinpick plays the reel on the Sounds page, you click your Shazam extension, and the song goes onto the list.
