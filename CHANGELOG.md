@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.0
+
+- **Duplicate protection across every site**: Pinpick now remembers every photo, video, reel and song you’ve saved (up to 10,000 references across Pinterest, Instagram, X and YouTube — including Pinterest repins that share the same media hash, Instagram posts/reels/carousels across feeds, X per-media keys, and YouTube MP4 vs MP3 separately). Automatically backfills from your existing recent saves, sounds, and browser downloads on upgrade.
+- **Instant on-page awareness & overrides**: already-saved tiles show a calm **Saved** pill in select mode, **Select all** and drag-selecting skip duplicates automatically, and tapping an already-saved item tells you exactly which folder and filename it lives in — with one-click **Show in Finder** and **Pick anyway** / **Save anyway** overrides whenever you intentionally want another copy. Also warns in Sounds’ **Paste URL** drawer if a YouTube MP3 is already saved.
+- **Settings & Backup sync**: new **Duplicate protection** card in Settings (on by default) showing how many saved references are tracked, an inline two-step **Reset memory** option, and full sync in **Backup & transfer**.
+
 ## 1.19.1
 
 - **Studio UI redesign across Sounds, Recent saves, and Settings**: unified Obsidian + Luminous Cobalt 2-column app shell with a sticky left sidebar (moving Trending, Needs MP3, dynamic Vibes, Song Finder, Copy links, and Spreadsheet out of the Sounds top bar), clean underline tabs, spacious search, sculpted individual cards with subtle cobalt glow on hover/active playback, and Integration-style Site toggle rows in Settings.

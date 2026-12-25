@@ -735,9 +735,32 @@
     font-size: 13px;
     color: var(--dim);
     margin-top: 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
   }
   .paste-status.ok { color: var(--ok); font-weight: 600; }
   .paste-status.err { color: var(--err); }
+  .paste-status.warn { color: var(--hot); font-weight: 500; }
+  .paste-dup-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .paste-dup-acts button {
+    font-size: 12px;
+    font-weight: 500;
+    padding: 3px 10px;
+    height: 26px;
+    background: var(--field);
+    border: 1px solid var(--line-strong);
+    color: var(--ink);
+  }
+  .paste-dup-acts button:hover:not(:disabled) {
+    background: var(--hover);
+  }
 
   /* ---- Individual Sculpted Sound Cards ---- */
   #list {

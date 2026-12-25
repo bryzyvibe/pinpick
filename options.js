@@ -1,5 +1,5 @@
 // Pinpick settings page: folder name, collections, sites and subfolder layout, stored in chrome.storage.local.
-const DEFAULTS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', rootYouTube: 'YouTube', soundFiles: true, layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false, ytFormat: 'mp4', ytVideoQuality: 'max', ytAudioQuality: '320' };
+const DEFAULTS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', rootYouTube: 'YouTube', soundFiles: true, skipDuplicates: true, layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false, ytFormat: 'mp4', ytVideoQuality: 'max', ytAudioQuality: '320' };
 const $ = (id) => document.getElementById(id);
 const rootInput = $('root');
 const preview = $('preview');
@@ -189,6 +189,7 @@ function render() {
   $('boardSecret').checked = settings.boardSecret !== false;
   $('boardAuto').checked = settings.boardAuto === true;
   $('soundFiles').checked = settings.soundFiles !== false;
+  $('skipDuplicates').checked = settings.skipDuplicates !== false;
   document.querySelectorAll('input[name=ytFormat]').forEach((r) => (r.checked = r.value === (settings.ytFormat || 'mp4')));
   document.querySelectorAll('input[name=ytVideoQuality]').forEach((r) => (r.checked = r.value === (settings.ytVideoQuality || 'max')));
   document.querySelectorAll('input[name=ytAudioQuality]').forEach((r) => (r.checked = r.value === (settings.ytAudioQuality || '320')));
@@ -311,13 +312,36 @@ chrome.storage.onChanged.addListener((ch, area) => {
     refreshChosen(); // changed from Pinpick's bar
   }
   if (ch.pinpickLog) renderLog(ch.pinpickLog.newValue);
+  if (ch.pinpickSavedIndex) renderDedupeCount(ch.pinpickSavedIndex.newValue);
 });
-['boardSecret', 'boardAuto', 'soundFiles'].forEach((key) =>
+['boardSecret', 'boardAuto', 'soundFiles', 'skipDuplicates'].forEach((key) =>
   $(key).addEventListener('change', () => {
     settings[key] = $(key).checked;
     save();
   })
 );
+
+function renderDedupeCount(index) {
+  const n = PinpickDedupe.countUnique(index);
+  $('dedupeCount').textContent = `${n} saved ${n === 1 ? 'reference' : 'references'} tracked`;
+}
+$('resetDedupe').addEventListener('click', () => {
+  $('resetDedupe').hidden = true;
+  $('resetDedupeYes').hidden = false;
+  $('resetDedupeNo').hidden = false;
+});
+$('resetDedupeNo').addEventListener('click', () => {
+  $('resetDedupeYes').hidden = true;
+  $('resetDedupeNo').hidden = true;
+  $('resetDedupe').hidden = false;
+});
+$('resetDedupeYes').addEventListener('click', async () => {
+  await chrome.storage.local.set({ pinpickSavedIndex: {}, pinpickSavedIndexBackfilled: 1 });
+  renderDedupeCount({});
+  $('resetDedupeYes').hidden = true;
+  $('resetDedupeNo').hidden = true;
+  $('resetDedupe').hidden = false;
+});
 ['ytFormat', 'ytVideoQuality', 'ytAudioQuality'].forEach((name) =>
   document.querySelectorAll(`input[name=${name}]`).forEach((r) =>
     r.addEventListener('change', () => {
@@ -360,6 +384,7 @@ if (typeof IntersectionObserver !== 'undefined') {
     { el: $('folderCard'), hash: '#folderCard' },
     { el: $('sortCard'), hash: '#folderCard' },
     { el: $('collectionsCard'), hash: '#collectionsCard' },
+    { el: $('dedupeCard'), hash: '#dedupeCard' },
     { el: $('sitesCard'), hash: '#sitesCard' },
     { el: $('nameCard'), hash: '#nameCard' },
     { el: $('nameCardX'), hash: '#nameCard' },
@@ -393,7 +418,7 @@ const toMs = (at) => {
   return Number.isFinite(n) ? n : 0;
 };
 $('exportBackup').addEventListener('click', async () => {
-  const keys = ['pinpickSettings', 'pinpickSounds', 'pinpickHistory', 'pinpickTops', 'pinpickBoardChoice'];
+  const keys = ['pinpickSettings', 'pinpickSounds', 'pinpickHistory', 'pinpickTops', 'pinpickBoardChoice', 'pinpickSavedIndex'];
   const data = await chrome.storage.local.get(keys);
   const payload = {
     pinpickBackup: 1,
@@ -403,13 +428,16 @@ $('exportBackup').addEventListener('click', async () => {
     pinpickHistory: data.pinpickHistory || [],
     pinpickTops: data.pinpickTops || {},
     pinpickBoardChoice: data.pinpickBoardChoice || {},
+    pinpickSavedIndex: data.pinpickSavedIndex || {},
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const a = Object.assign(document.createElement('a'), { download: `pinpick-backup-${today}.json`, href: URL.createObjectURL(blob) });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  const tracked = PinpickDedupe.countUnique(payload.pinpickSavedIndex);
+  const trackedText = tracked > 0 ? `, ${tracked} tracked ${tracked === 1 ? 'reference' : 'references'}` : '';
   showBackupNote(
-    `Exported ${payload.pinpickSounds.length} sounds, ${payload.pinpickHistory.length} recent saves and ${(payload.pinpickSettings.collections || []).length} collections.`
+    `Exported ${payload.pinpickSounds.length} sounds, ${payload.pinpickHistory.length} recent saves${trackedText} and ${(payload.pinpickSettings.collections || []).length} collections.`
   );
 });
 $('importBackup').addEventListener('click', () => {
@@ -426,11 +454,11 @@ $('importFile').addEventListener('change', async () => {
     showBackupNote("That file couldn't be read as a Pinpick backup.");
     return;
   }
-  if (!data || typeof data !== 'object' || (!data.pinpickBackup && !data.pinpickSounds && !data.pinpickSettings && !data.pinpickHistory)) {
+  if (!data || typeof data !== 'object' || (!data.pinpickBackup && !data.pinpickSounds && !data.pinpickSettings && !data.pinpickHistory && !data.pinpickSavedIndex)) {
     showBackupNote("That doesn't look like a Pinpick backup file.");
     return;
   }
-  const cur = await chrome.storage.local.get(['pinpickSettings', 'pinpickSounds', 'pinpickHistory', 'pinpickTops', 'pinpickBoardChoice']);
+  const cur = await chrome.storage.local.get(['pinpickSettings', 'pinpickSounds', 'pinpickHistory', 'pinpickTops', 'pinpickBoardChoice', 'pinpickSavedIndex']);
   const curSettings = { ...DEFAULTS, ...(cur.pinpickSettings || {}) };
   const inSettings = data.pinpickSettings && typeof data.pinpickSettings === 'object' ? data.pinpickSettings : {};
   const seenCol = new Set();
@@ -483,19 +511,26 @@ $('importFile').addEventListener('change', async () => {
   // Keep existing browser's Pinterest board choices, adding any missing ones from backup.
   const nextBoards = { ...(data.pinpickBoardChoice || {}), ...(cur.pinpickBoardChoice || {}) };
 
+  // Merge duplicate-protection index (backward-compatible with older backups lacking pinpickSavedIndex).
+  const nextSavedIndex = PinpickDedupe.merge(cur.pinpickSavedIndex, data.pinpickSavedIndex);
+
   await chrome.storage.local.set({
     pinpickSettings: nextSettings,
     pinpickSounds: nextSounds,
     pinpickHistory: nextHistory,
     pinpickTops: nextTops,
     pinpickBoardChoice: nextBoards,
+    pinpickSavedIndex: nextSavedIndex,
   });
   settings = nextSettings;
   rootInput.value = settings.root;
   for (const { key, root } of SITES) $(`root${key}`).value = settings[root];
+  renderDedupeCount(nextSavedIndex);
   await refreshChosen();
+  const tracked = PinpickDedupe.countUnique(nextSavedIndex);
+  const trackedText = tracked > 0 ? `, ${tracked} tracked ${tracked === 1 ? 'reference' : 'references'}` : '';
   showBackupNote(
-    `Imported ${nextSounds.length} sounds, ${nextHistory.length} recent saves, ${collections.length} collections and ${Object.keys(nextTops).length} folder counters ✓`
+    `Imported ${nextSounds.length} sounds, ${nextHistory.length} recent saves${trackedText}, ${collections.length} collections and ${Object.keys(nextTops).length} folder counters ✓`
   );
 });
 
@@ -635,6 +670,7 @@ $('copyDiag').addEventListener('click', async () => {
       place: chosen.has ? 'chosen' : 'downloads',
       flat,
       soundFiles: settings.soundFiles !== false,
+      skipDuplicates: settings.skipDuplicates !== false,
       ytFormat: settings.ytFormat || 'mp4',
       ytVideoQuality: settings.ytVideoQuality || 'max',
       ytAudioQuality: settings.ytAudioQuality || '320',
@@ -673,13 +709,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 window.addEventListener('focus', refreshChosen);
 
 (async () => {
-  const { pinpickSettings, pinpickFlat, pinpickLog } = await chrome.storage.local.get(['pinpickSettings', 'pinpickFlat', 'pinpickLog']);
+  const { pinpickSettings, pinpickFlat, pinpickLog, pinpickSavedIndex } = await chrome.storage.local.get(['pinpickSettings', 'pinpickFlat', 'pinpickLog', 'pinpickSavedIndex']);
   settings = { ...DEFAULTS, ...(pinpickSettings || {}) };
   flat = pinpickFlat === true;
   rootInput.value = settings.root;
   for (const { key, root } of SITES) $(`root${key}`).value = settings[root];
   $('welcome').hidden = !/[?&]welcome/.test(location.search) && !!pinpickSettings;
   renderLog(pinpickLog);
+  renderDedupeCount(pinpickSavedIndex);
   await refreshChosen();
   highlight();
   // Show the real download folder if Pinpick has saved something before.

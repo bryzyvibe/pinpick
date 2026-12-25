@@ -1,7 +1,7 @@
 // Pinpick service worker: toggles select mode, finds the best media for each pick and saves it
 // to Downloads/Pinterest Pins/<search> <date>/ (X Posts for X, Instagram for Instagram), or a collection folder (folder name and layout are settings).
 
-importScripts('names.js', 'sites/instagram-post.js', 'sites/youtube-formats.js'); // file names and numbers; reading Instagram posts and YouTube formats
+importScripts('names.js', 'dedupe.js', 'sites/instagram-post.js', 'sites/youtube-formats.js'); // file names and numbers; duplicate index; reading Instagram posts and YouTube formats
 
 // Where files go, inside the browser's download folder. Changed on the settings page (options.html).
 const DEFAULT_SETTINGS = {
@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS = {
   rootInstagram: 'Instagram',
   rootYouTube: 'YouTube',
   soundFiles: true,
+  skipDuplicates: true,
   layout: 'search-date',
   ytFormat: 'mp4',
   ytVideoQuality: 'max',
@@ -44,26 +45,26 @@ const SITES = {
   pinterest: {
     match: /^https?:\/\/([a-z0-9-]+\.)*pinterest\.[a-z.]+\//i,
     page: 'sites/pinterest-page.js',
-    files: ['sites/pinterest-boards.js', 'sites/pinterest.js', 'content.js'],
+    files: ['dedupe.js', 'sites/pinterest-boards.js', 'sites/pinterest.js', 'content.js'],
   },
   x: {
     match: /^https:\/\/x\.com\//i,
     page: 'sites/x-page.js',
-    files: ['sites/x.js', 'content.js'],
+    files: ['dedupe.js', 'sites/x.js', 'content.js'],
     pages: ['https://x.com/*'],
     access: ['https://x.com/*', 'https://*.twimg.com/*'], // the site, and where its photos and videos are
   },
   instagram: {
     match: /^https:\/\/www\.instagram\.com\//i,
     page: 'sites/instagram-page.js',
-    files: ['sites/instagram-post.js', 'sites/instagram.js', 'content.js'],
+    files: ['dedupe.js', 'sites/instagram-post.js', 'sites/instagram.js', 'content.js'],
     pages: ['https://www.instagram.com/*'],
     access: ['https://www.instagram.com/*', 'https://*.cdninstagram.com/*', 'https://*.fbcdn.net/*'],
   },
   youtube: {
     match: /^https?:\/\/(?:[\w-]+\.)*youtube\.com\//i,
     // No page probe: sites/youtube.js reads the cards, and youtube-formats.js asks YouTube for streams.
-    files: ['sites/youtube.js', 'content.js'],
+    files: ['dedupe.js', 'sites/youtube.js', 'content.js'],
     pages: ['https://*.youtube.com/*'],
     access: ['https://*.youtube.com/*', 'https://*.googlevideo.com/*', 'https://i.ytimg.com/*'],
   },
@@ -234,13 +235,16 @@ chrome.action.onClicked.addListener(toggle);
 let syncing = Promise.resolve();
 function syncSites() {
   syncing = syncing.then(async () => {
-    const have = new Set((await chrome.scripting.getRegisteredContentScripts()).map((s) => s.id));
+    const registered = await chrome.scripting.getRegisteredContentScripts();
+    const byId = new Map(registered.map((s) => [s.id, s]));
     for (const [id, site] of Object.entries(SITES)) {
       if (!site.access) continue;
       const allowed = await chrome.permissions.contains({ origins: site.access });
       const ids = site.page ? [`${id}-page`, `${id}-content`] : [`${id}-content`];
-      const there = ids.filter((x) => have.has(x));
-      if (allowed && there.length === ids.length) continue;
+      const there = ids.filter((x) => byId.has(x));
+      const contentScript = byId.get(`${id}-content`);
+      const filesMatch = contentScript && Array.isArray(contentScript.js) && contentScript.js.join('\0') === site.files.join('\0');
+      if (allowed && there.length === ids.length && filesMatch) continue;
       if (there.length) await chrome.scripting.unregisterContentScripts({ ids: there });
       if (!allowed) continue;
       const common = { matches: site.pages, runAt: 'document_idle', persistAcrossSessions: true };
@@ -289,7 +293,10 @@ async function updateBadge() {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.pinpickTray) updateBadge();
 });
-chrome.runtime.onStartup.addListener(updateBadge);
+chrome.runtime.onStartup.addListener(() => {
+  updateBadge();
+  ensureSavedIndexBackfill().catch(() => {});
+});
 
 // ============================================================================
 // Self-update for an unpacked install: when the files in the extension folder change
@@ -319,6 +326,7 @@ chrome.alarms.onAlarm.addListener((a) => {
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   updateBadge();
+  ensureSavedIndexBackfill().catch(() => {});
   // Learn again whether this browser keeps folders: Cra dropped them until 1.0.3.
   if (reason === 'update') chrome.storage.local.remove('pinpickFlat').catch(() => {});
   // Is the browser still pointed at a Pinpick folder from before?
@@ -1271,6 +1279,92 @@ function keepHistory(entries) {
   return job;
 }
 
+// Persistent duplicate-protection index (pinpickSavedIndex) + one-time automatic backfill.
+let savedIndexQueue = Promise.resolve();
+
+function mergeBackfillEntry(idx, entry) {
+  if (!entry || !Array.isArray(entry.keys) || !entry.record) return;
+  for (const k of entry.keys) {
+    const old = idx[k];
+    if (!old || (Number(entry.record.at) || 0) >= (Number(old.at) || 0)) {
+      idx[k] =
+        old && old.downloadId != null && entry.record.downloadId == null
+          ? { ...entry.record, downloadId: old.downloadId }
+          : entry.record;
+    } else if (old.downloadId == null && entry.record.downloadId != null) {
+      idx[k] = { ...old, downloadId: entry.record.downloadId };
+    }
+  }
+}
+
+function ensureSavedIndexBackfill() {
+  const job = savedIndexQueue.then(async () => {
+    const stored = await chrome.storage.local.get([
+      PinpickDedupe.STORAGE_KEY,
+      'pinpickSavedIndexBackfilled',
+      'pinpickHistory',
+      'pinpickSounds',
+    ]);
+    if (stored.pinpickSavedIndexBackfilled) return;
+    const existing =
+      stored[PinpickDedupe.STORAGE_KEY] && typeof stored[PinpickDedupe.STORAGE_KEY] === 'object'
+        ? stored[PinpickDedupe.STORAGE_KEY]
+        : {};
+    const incoming = {};
+    const history = Array.isArray(stored.pinpickHistory) ? stored.pinpickHistory : [];
+    for (const h of history) {
+      mergeBackfillEntry(incoming, PinpickDedupe.fromHistory(h));
+    }
+    const sounds = Array.isArray(stored.pinpickSounds) ? stored.pinpickSounds : [];
+    for (const s of sounds) {
+      for (const entry of PinpickDedupe.fromSound(s)) {
+        mergeBackfillEntry(incoming, entry);
+      }
+    }
+    const downloads = await chrome.downloads.search({ state: 'complete', limit: 2000 }).catch(() => []);
+    for (const d of downloads) {
+      if (d && d.byExtensionId === chrome.runtime.id) {
+        mergeBackfillEntry(incoming, PinpickDedupe.fromDownload(d));
+      }
+    }
+    const idx = PinpickDedupe.prune(PinpickDedupe.merge(incoming, existing));
+    await chrome.storage.local.set({
+      [PinpickDedupe.STORAGE_KEY]: idx,
+      pinpickSavedIndexBackfilled: 1,
+    });
+  });
+  savedIndexQueue = job.catch(() => {});
+  return job;
+}
+
+async function getSavedIndex() {
+  await ensureSavedIndexBackfill();
+  const stored = await chrome.storage.local.get(PinpickDedupe.STORAGE_KEY);
+  const idx = stored[PinpickDedupe.STORAGE_KEY];
+  return idx && typeof idx === 'object' ? idx : {};
+}
+
+function keepSavedIndex(entries) {
+  const list = (Array.isArray(entries) ? entries : [entries]).filter(Boolean);
+  if (!list.length) return Promise.resolve(0);
+  const job = savedIndexQueue.then(async () => {
+    const stored = await chrome.storage.local.get(PinpickDedupe.STORAGE_KEY);
+    let idx =
+      stored[PinpickDedupe.STORAGE_KEY] && typeof stored[PinpickDedupe.STORAGE_KEY] === 'object'
+        ? stored[PinpickDedupe.STORAGE_KEY]
+        : {};
+    for (const entry of list) {
+      if (!entry || !entry.item) continue;
+      idx = PinpickDedupe.record(idx, entry.item, entry.info || {}, entry.opts || {});
+    }
+    idx = PinpickDedupe.prune(idx);
+    await chrome.storage.local.set({ [PinpickDedupe.STORAGE_KEY]: idx });
+    return list.length;
+  });
+  savedIndexQueue = job.catch(() => {});
+  return job;
+}
+
 function compactThumb(item) {
   const vid = item.site === 'youtube' ? PinpickYouTube.videoIdOf(item) : '';
   const urls = [item.smallSrc, item.poster, vid ? `https://i.ytimg.com/vi/${vid}/mqdefault.jpg` : '', item.src];
@@ -1482,6 +1576,21 @@ async function downloadYouTubeMp3(
         },
       ]).catch(() => {});
 
+      await keepSavedIndex([
+        {
+          item: { site: 'youtube', videoId, link: ytLink },
+          info: {
+            file: saved.file,
+            folder: dest.dir,
+            at: now,
+            site: 'youtube',
+            kind: 'mp3',
+            downloadId: saved.downloadId ?? null,
+          },
+          opts: { ytFormat: 'mp3' },
+        },
+      ]).catch(() => {});
+
       // Same Cra safeguard as saveAll(): keep the browser pointed back at Downloads after subfolder saves.
       if (!useFolder) {
         const { pinpickFollows } = await chrome.storage.local.get('pinpickFollows');
@@ -1528,6 +1637,23 @@ async function saveSongFromYouTube(msg, tabId) {
 async function saveUrlFromYouTube(msg, tabId) {
   const videoId = extractYouTubeId(msg && msg.url);
   if (!videoId) return { ok: false, error: 'Paste a YouTube video link (youtube.com or youtu.be).' };
+  const settings = await getSettings();
+  if (settings.skipDuplicates !== false && !(msg && msg.force)) {
+    const dup = PinpickDedupe.find(await getSavedIndex(), { site: 'youtube', videoId }, { ytFormat: 'mp3' });
+    if (dup) {
+      const where = PinpickDedupe.whereLabel(dup);
+      return {
+        ok: false,
+        duplicate: true,
+        videoId,
+        where,
+        folder: dup.folder,
+        file: dup.file,
+        downloadId: dup.downloadId ?? null,
+        error: `Already saved in ${where}`,
+      };
+    }
+  }
   const allowed = await chrome.permissions.contains({ origins: SITES.youtube.access }).catch(() => false);
   if (!allowed) return { ok: false, error: 'Turn on YouTube in Pinpick settings first.' };
   return downloadYouTubeMp3({ videoId, folder: (msg && msg.folder) || '', recordSound: true }, tabId);
@@ -1610,6 +1736,7 @@ async function saveSound(item, url, onBytes, signal) {
 
 async function saveMedia(item, media, { retryClient = false, signal } = {}) {
   throwIfAborted(signal);
+  if (media && media.url) item.resolvedUrl = media.url;
   // "01 Minimal Opal Logo on Black Background", or "01 ui animation" for a pin with no name at all.
   const num = String(item.n).padStart(item.width, '0');
   const named = PinpickNames.nameFor(item);
@@ -1779,20 +1906,91 @@ async function saveAll(msg, tabId) {
   }
 }
 
-async function saveBatch({ items }, tabId) {
+async function saveBatch({ items, forceDuplicate = false }, tabId) {
   if (!Array.isArray(items) || !items.length) {
-    return { ok: true, saved: 0, failed: 0, savedIds: [], failedIds: [], errors: {}, cancelled: false };
+    return { ok: true, saved: 0, failed: 0, skipped: 0, skippedIds: [], skippedInfo: [], savedIds: [], failedIds: [], errors: {}, cancelled: false };
   }
   const controller = new AbortController();
   const { signal } = controller;
   activeBatches.add(controller);
   try {
+    const settings = await getSettings();
+    const savedIndex = await getSavedIndex();
+    const checkDups = settings.skipDuplicates !== false && !forceDuplicate;
+    const skippedIds = [];
+    const skippedInfo = [];
+    const recordSkip = (id, dup) => {
+      if (skippedIds.includes(id)) return;
+      skippedIds.push(id);
+      skippedInfo.push({
+        id,
+        file: dup.file,
+        folder: dup.folder,
+        downloadId: dup.downloadId ?? null,
+        at: dup.at,
+        where: PinpickDedupe.whereLabel(dup),
+      });
+    };
+    const allSkippedResult = () => {
+      note('duplicates', `skipped ${skippedIds.length} already saved`);
+      return {
+        ok: true,
+        saved: 0,
+        failed: 0,
+        skipped: skippedIds.length,
+        skippedIds,
+        skippedInfo,
+        savedIds: [],
+        failedIds: [],
+        errors: {},
+        cancelled: false,
+        error: null,
+        kinds: { image: 0, gif: 0, video: 0, videoSilent: 0, mp3: 0, still: 0, sound: 0 },
+        silent: 0,
+        lastDownloadId: null,
+        folders: [],
+        sounds: 0,
+        ytOn: false,
+        fullSong: null,
+      };
+    };
+
+    if (checkDups) {
+      const fresh = [];
+      for (const item of items) {
+        if (!item.forceDuplicate) {
+          const dup = PinpickDedupe.find(savedIndex, item, { ytFormat: settings.ytFormat });
+          if (dup) {
+            recordSkip(item.id, dup);
+            continue;
+          }
+        }
+        fresh.push(item);
+      }
+      items = fresh;
+      if (!items.length) return allSkippedResult();
+    }
+
     items = await readyInstagram(items, signal);
+    if (checkDups && !signal.aborted) {
+      const fresh = [];
+      for (const item of items) {
+        if (!item.forceDuplicate) {
+          const dup = PinpickDedupe.find(savedIndex, item, { ytFormat: settings.ytFormat });
+          if (dup) {
+            recordSkip(item.parentId || item.id, dup);
+            continue;
+          }
+        }
+        fresh.push(item);
+      }
+      items = fresh;
+      if (!items.length) return allSkippedResult();
+    }
     if (!signal.aborted) await readyYouTube(items, tabId, signal);
 
     // Number files per folder, in pick order, carrying on from what's already there.
     const counters = {};
-    const settings = await getSettings();
     const { root, layout, collection, soundFiles } = settings;
     const { pinpickFlat: flat = false } = await chrome.storage.local.get('pinpickFlat');
     // A folder chosen in settings takes the place of Downloads/Pinterest Pins.
@@ -1836,6 +2034,7 @@ async function saveBatch({ items }, tabId) {
     const failedIds = [];
     const itemErrors = {};
     const historyEntries = [];
+    const savedIndexEntries = [];
     const kinds = { image: 0, gif: 0, video: 0, videoSilent: 0, mp3: 0, still: 0, sound: 0 };
     const placed = { folder: 0, flat: 0 };
     let inChosen = 0;
@@ -1886,6 +2085,29 @@ async function saveBatch({ items }, tabId) {
             file: file || item.savedAs || item.leaf || '',
             folder: item.dir || item.label || '',
             at: Date.now(),
+          });
+          const indexItem = item.resolvedUrl
+            ? {
+                ...item,
+                src: item.src || item.resolvedUrl,
+                videoUrl:
+                  item.videoUrl ||
+                  (item.site === 'pinterest' || kind === 'video' || kind === 'videoSilent' || kind === 'gif'
+                    ? item.resolvedUrl
+                    : item.videoUrl),
+              }
+            : item;
+          savedIndexEntries.push({
+            item: indexItem,
+            info: {
+              file: file || item.savedAs || item.leaf || '',
+              folder: (path && path.split('/').slice(0, -1).join('/')) || (path && folder.name) || item.dir || item.label || '',
+              at: Date.now(),
+              site: item.site || 'pinterest',
+              kind: kind === 'videoSilent' ? 'video' : kind,
+              downloadId: id ?? null,
+            },
+            opts: { ytFormat: kind === 'mp3' ? 'mp3' : 'mp4' },
           });
           if (kind === 'sound') soundsSaved++;
           else if (soundFiles && item.videoFile && !signal.aborted) {
@@ -1973,6 +2195,8 @@ async function saveBatch({ items }, tabId) {
 
     const soundCount = await keepSounds(sounds).catch(() => 0);
     if (historyEntries.length) await keepHistory(historyEntries.reverse()).catch(() => 0);
+    if (savedIndexEntries.length) await keepSavedIndex(savedIndexEntries).catch(() => {});
+    if (skippedIds.length) note('duplicates', `skipped ${skippedIds.length} already saved`);
     // Did the browser keep the folders this time?
     let flatNow = flat;
     if (placed.flat && !placed.folder) flatNow = true;
@@ -2004,6 +2228,9 @@ async function saveBatch({ items }, tabId) {
       fullSong: ytOn && namedSound ? { id: namedSound.id, title: namedSound.title, artist: namedSound.artist || '' } : null,
       saved: savedCount,
       failed,
+      skipped: skippedIds.length,
+      skippedIds,
+      skippedInfo,
       savedIds,
       failedIds,
       errors: itemErrors,

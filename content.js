@@ -19,13 +19,21 @@
   document.getElementById('pinpick-root')?.remove();
   document.getElementById('pinpick-style')?.remove();
   document.documentElement.classList.remove('pinpick-on');
-  document.querySelectorAll('.pinpick-veil, .pinpick-mark, .pinpick-open, .pinpick-sound, .pinpick-preview').forEach((el) => el.remove());
+  document.querySelectorAll('.pinpick-veil, .pinpick-mark, .pinpick-open, .pinpick-sound, .pinpick-saved, .pinpick-preview').forEach((el) => el.remove());
+  document.querySelectorAll('[data-pinpick-saved]').forEach((el) => {
+    el.removeAttribute('data-pinpick-saved');
+    delete el.dataset.pinpickSavedWhere;
+  });
 
   const ID_ATTR = 'data-pinpick-id';
   const SEL_ATTR = 'data-pinpick-sel';
+  const SAVED_ATTR = 'data-pinpick-saved';
   const VIDEO_SELECTOR = 'video:not(.pinpick-preview)';
   const STORE_KEY = 'pinpickTray';
   const TOPIC_KEY = 'pinpick:topic';
+  const SAVED_INDEX_KEY = (globalThis.PinpickDedupe && PinpickDedupe.STORAGE_KEY) || 'pinpickSavedIndex';
+  let savedIndex = {};
+  let savedIndexSeen = false;
 
   const SITE_NAMES = { pinterest: 'Pinterest', x: 'X', instagram: 'Instagram', youtube: 'YouTube' };
   const siteOf = (it) => it.site || 'pinterest'; // picks from before other sites were added
@@ -82,21 +90,40 @@
     .pinpick-sound svg { width: 12px; height: 12px; flex: none; }
     .pinpick-sound.hot { color: #FFB340; }
     html.pinpick-on .pinpick-sound { display: inline-flex; }
+    .pinpick-saved { position: absolute !important; top: 10px; left: 10px; z-index: 41 !important;
+      pointer-events: none !important; display: inline-flex; align-items: center; gap: 4px;
+      padding: 4px 8px; border-radius: 999px; box-sizing: border-box;
+      background: rgba(24,24,27,.82); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,.14); color: #f5f5f7;
+      font: 600 11px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+      letter-spacing: -0.01em; opacity: 0; transition: opacity .15s ease; }
+    .pinpick-saved svg { width: 11px; height: 11px; flex: none; color: #30D158; }
+    html.pinpick-on [${SAVED_ATTR}] .pinpick-saved { opacity: 1; }
+    html.pinpick-on [${SAVED_ATTR}] .pinpick-sound { top: 38px; }
+    @keyframes pinpick-dup-pulse {
+      0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(48,209,88,.55); }
+      45% { transform: scale(1.1); box-shadow: 0 0 0 5px rgba(48,209,88,.22); border-color: rgba(48,209,88,.75); }
+      100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(48,209,88,0); }
+    }
+    .pinpick-saved.pinpick-dup-pulse { animation: pinpick-dup-pulse .36s cubic-bezier(0.23, 1, 0.32, 1); }
     .pinpick-preview { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important;
       object-fit: cover; z-index: 39 !important; pointer-events: none !important; border-radius: inherit;
       opacity: 0; transition: opacity .2s ease; background: transparent; }
     .pinpick-preview.pinpick-playing { opacity: 1; }
     @media (prefers-reduced-motion: reduce) {
-      .pinpick-veil, .pinpick-mark, .pinpick-mark svg, .pinpick-open, .pinpick-preview {
+      .pinpick-veil, .pinpick-mark, .pinpick-mark svg, .pinpick-open, .pinpick-saved, .pinpick-preview {
         transition-duration: .01ms !important;
       }
       .pinpick-mark, .pinpick-mark svg { transform: none !important; }
+      .pinpick-saved.pinpick-dup-pulse { animation: none !important; }
     }
   `;
   document.documentElement.appendChild(pageStyle);
 
   const CHECK_SVG =
     '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const SAVED_CHECK_SVG =
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   const OPEN_SVG =
     '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M9 7h8v8"/></svg>';
 
@@ -169,6 +196,100 @@
     };
   }
 
+  function hasSavedIndex() {
+    for (const _ in savedIndex) return true;
+    return false;
+  }
+
+  function savedRecordForItem(item) {
+    if (!item || !globalThis.PinpickDedupe || !hasSavedIndex()) return null;
+    return PinpickDedupe.find(savedIndex, item, { ytFormat: destPrefs.ytFormat });
+  }
+
+  function savedRecordForTile(tile) {
+    if (!tile || !globalThis.PinpickDedupe || !hasSavedIndex()) return null;
+    const id = tile.getAttribute(ID_ATTR) || S.tileId(tile);
+    if (!id) return null;
+    const opts = { ytFormat: destPrefs.ytFormat };
+    const pinId = S.id === 'pinterest' && /^\d+$/.test(id) ? id : null;
+    const byId = PinpickDedupe.find(savedIndex, { id, site: S.id, pinId }, opts);
+    if (byId) return byId;
+    const media = mainMedia(tile) || (S.id === 'pinterest' ? tile.querySelector('img[src*="pinimg.com"]') : null);
+    const src = media
+      ? (media.tagName === 'VIDEO' ? media.getAttribute('poster') || media.currentSrc || media.src : media.currentSrc || media.src) || ''
+      : '';
+    const linkEl = tile.matches('a[href]')
+      ? tile
+      : tile.querySelector('a[href*="/pin/"], a[href*="/p/"], a[href*="/reel/"], a[href*="watch?v="], a[href*="/shorts/"], a[href*="/status/"], a[href]') ||
+        tile.closest('a[href]');
+    return PinpickDedupe.find(savedIndex, { id, site: S.id, pinId, src, link: linkEl ? linkEl.href : '' }, opts);
+  }
+
+  function savedRecordForPage() {
+    if (!globalThis.PinpickDedupe || !hasSavedIndex()) return null;
+    const pageId = S.pageId && S.pageId();
+    if (!pageId) return null;
+    const media = mainMedia(document.body, { skipGrid: true });
+    const src = media
+      ? (media.tagName === 'VIDEO' ? media.getAttribute('poster') || media.currentSrc || media.src : media.currentSrc || media.src) || ''
+      : '';
+    return PinpickDedupe.find(
+      savedIndex,
+      {
+        id: pageId,
+        site: S.id,
+        pinId: S.id === 'pinterest' && /^\d+$/.test(String(pageId)) ? String(pageId) : null,
+        src,
+        link: location.href,
+      },
+      { ytFormat: destPrefs.ytFormat }
+    );
+  }
+
+  function syncSavedBadge(tile, knownRec) {
+    if (!tile || !tile.isConnected) return;
+    const rec = destPrefs.skipDuplicates
+      ? (knownRec !== undefined ? knownRec : savedRecordForTile(tile))
+      : null;
+    if (rec) {
+      let badge = tile.querySelector('.pinpick-saved');
+      if (!badge) {
+        const mark = tile.querySelector('.pinpick-mark');
+        const box = mark ? mark.parentElement : null;
+        if (box) {
+          badge = document.createElement('div');
+          badge.className = 'pinpick-saved';
+          badge.setAttribute('aria-hidden', 'true');
+          badge.innerHTML = `${SAVED_CHECK_SVG}<span>Saved</span>`;
+          mark.after(badge);
+        }
+      }
+      tile.setAttribute(SAVED_ATTR, '');
+      tile.dataset.pinpickSavedWhere = globalThis.PinpickDedupe
+        ? PinpickDedupe.whereLabel(rec)
+        : (rec.folder || rec.file || 'your Pinpick folder');
+    } else {
+      tile.removeAttribute(SAVED_ATTR);
+      delete tile.dataset.pinpickSavedWhere;
+    }
+  }
+
+  function pulseSavedBadge(tile) {
+    const badge = tile && tile.querySelector('.pinpick-saved');
+    if (!badge) return;
+    badge.classList.remove('pinpick-dup-pulse');
+    void badge.offsetWidth;
+    badge.classList.add('pinpick-dup-pulse');
+  }
+
+  function refreshSavedBadges() {
+    document.querySelectorAll(`[${ID_ATTR}]`).forEach((tile) => syncSavedBadge(tile));
+    if (tpopOpen()) {
+      tShown = '';
+      paintTPop();
+    }
+  }
+
   function decorate(tile) {
     const id = S.tileId(tile);
     if (!id) return;
@@ -193,6 +314,7 @@
     }
 
     if (S.soundOf) labelSound(tile);
+    syncSavedBadge(tile);
 
     if (state.tray.has(id)) tile.setAttribute(SEL_ATTR, '');
     else tile.removeAttribute(SEL_ATTR);
@@ -228,7 +350,9 @@
   function undecorate(tile) {
     tile.removeAttribute(ID_ATTR);
     tile.removeAttribute(SEL_ATTR);
-    tile.querySelectorAll('.pinpick-veil, .pinpick-mark, .pinpick-open, .pinpick-sound').forEach((el) => el.remove());
+    tile.removeAttribute(SAVED_ATTR);
+    delete tile.dataset.pinpickSavedWhere;
+    tile.querySelectorAll('.pinpick-veil, .pinpick-mark, .pinpick-open, .pinpick-sound, .pinpick-saved').forEach((el) => el.remove());
   }
 
   function scan() {
@@ -339,10 +463,27 @@
     scan();
     let tiles = [...document.querySelectorAll(`[${ID_ATTR}]`)];
     tiles = tiles.filter((t) => !(S.skipInAll && S.skipInAll(t)));
-    const allSelected = tiles.length && tiles.every((t) => state.tray.has(t.getAttribute(ID_ATTR)));
+    let skippedCount = 0;
+    if (destPrefs.skipDuplicates) {
+      const eligible = [];
+      for (const t of tiles) {
+        const id = t.getAttribute(ID_ATTR);
+        if (!state.tray.has(id) && savedRecordForTile(t)) skippedCount++;
+        else eligible.push(t);
+      }
+      tiles = eligible;
+    }
+    const allSelected = tiles.length > 0 && tiles.every((t) => state.tray.has(t.getAttribute(ID_ATTR)));
+    if (!allSelected && tiles.length === 0 && skippedCount > 0) {
+      flash(`All <b>${skippedCount}</b> loaded are already saved`, 'warn', 4000);
+      return;
+    }
     tiles.forEach((t) => setSelected(t, !allSelected, { quiet: true }));
     persist();
     render();
+    if (!allSelected && skippedCount > 0) {
+      flash(`Selected <b>${tiles.length}</b> · skipped ${skippedCount} already saved`, 'ok', 3500);
+    }
   }
 
   function clearTray() {
@@ -361,11 +502,19 @@
     } else {
       const media = mainMedia(document.body, { skipGrid: true });
       if (!media) {
-        flash('Couldn’t find this pin’s image', 'warn');
+        flash(`Couldn’t find this ${S.item}’s image`, 'warn');
         return;
       }
       const scope = S.pageScope(media);
-      state.tray.set(pinId, buildItem(pinId, scope, media, pinId));
+      const candidate = buildItem(pinId, scope, media, pinId);
+      if (destPrefs.skipDuplicates) {
+        const rec = savedRecordForItem(candidate) || savedRecordForPage();
+        if (rec) {
+          showDuplicateNotice(rec, { item: candidate });
+          return;
+        }
+      }
+      state.tray.set(pinId, candidate);
     }
     document.querySelectorAll(`[${ID_ATTR}="${CSS.escape(pinId)}"]`).forEach((t) => decorate(t));
     persist();
@@ -380,6 +529,7 @@
     else {
       drag = null;
       stopPreview();
+      if (pendingDup && pendingDup.tile) clearPendingDup();
     }
     render();
   }
@@ -524,7 +674,17 @@
       if (!tile) return;
       swallow(e);
       if (isOpenChip(e) || e.metaKey || e.ctrlKey) return; // handled on click
-      const value = !state.tray.has(tile.getAttribute(ID_ATTR));
+      const id = tile.getAttribute(ID_ATTR);
+      const value = !state.tray.has(id);
+      if (value && destPrefs.skipDuplicates) {
+        const rec = savedRecordForTile(tile);
+        if (rec) {
+          syncSavedBadge(tile, rec);
+          pulseSavedBadge(tile);
+          showDuplicateNotice(rec, { tile });
+          return;
+        }
+      }
       drag = { value, last: tile };
       lastPointer = { x: e.clientX, y: e.clientY };
       setSelected(tile, value);
@@ -537,6 +697,9 @@
     const tile = tileAt(x, y);
     if (tile && tile !== drag.last) {
       drag.last = tile;
+      if (drag.value && destPrefs.skipDuplicates && !state.tray.has(tile.getAttribute(ID_ATTR)) && savedRecordForTile(tile)) {
+        return;
+      }
       setSelected(tile, drag.value);
     }
   }
@@ -708,6 +871,8 @@
       .stop:disabled, .stop:disabled:hover { background: #2E1F20; color: rgba(255,105,97,.65); cursor: default; transform: none; }
       .retry { color: #FF9F0A; font-weight: 600; background: rgba(255,159,10,.14); }
       .retry:hover { background: rgba(255,159,10,.24); }
+      .anyway { color: #FF9F0A; font-weight: 600; background: rgba(255,159,10,.14); }
+      .anyway:hover { background: rgba(255,159,10,.24); color: #FFB340; }
       .sep { width: 1px; height: 18px; background: rgba(255,255,255,.12); margin: 0 2px; }
       [hidden] { display: none !important; }
 
@@ -912,6 +1077,9 @@
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           <span class="rlabel">Show in Finder</span>
         </button>
+        <button data-act="anyway" class="anyway" hidden title="Pick or save this item anyway">
+          <span class="alabel">Pick anyway</span>
+        </button>
         <button data-act="retry" class="retry" hidden title="Retry failed downloads">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
           <span class="rtlabel">Retry</span>
@@ -1004,6 +1172,7 @@
     all: $('[data-act="all"]'),
     clear: $('[data-act="clear"]'),
     reveal: $('[data-act="reveal"]'),
+    anyway: $('[data-act="anyway"]'),
     retry: $('[data-act="retry"]'),
     folder: $('[data-act="folder"]'),
     sounds: $('[data-act="sounds"]'),
@@ -1021,9 +1190,61 @@
   const ringVal = btn.download.querySelector('.ring .val');
   const addLabel = btn.addpin.querySelector('span');
   let revealTimer = null;
+  let revealFromDup = false;
+  let anywayTimer = null;
+  let pendingDup = null; // { tile, item, items, rec }
   let fullSongTimer = null;
   let lastSavedId = null;
   let lastFullSong = null;
+
+  function clearPendingDup() {
+    clearTimeout(anywayTimer);
+    anywayTimer = null;
+    pendingDup = null;
+    btn.anyway.hidden = true;
+    if (revealFromDup) {
+      revealFromDup = false;
+      clearTimeout(revealTimer);
+      revealTimer = null;
+      btn.reveal.hidden = true;
+      btn.folder.hidden = false;
+    }
+  }
+
+  function showDuplicateNotice(rec, { tile = null, item = null, items = null, count = 1, records = null } = {}) {
+    clearPendingDup();
+    const where = globalThis.PinpickDedupe
+      ? PinpickDedupe.whereLabel(rec)
+      : ((rec && (rec.folder || rec.file)) || 'your Pinpick folder');
+    const shortWhere = shortName(where, 34);
+    if (count > 1) {
+      flash(`All <b>${count}</b> already saved`, 'warn', 8000);
+      const locs = Array.isArray(records) && records.length
+        ? [...new Set(records.map((r) => (globalThis.PinpickDedupe ? PinpickDedupe.whereLabel(r) : (r && (r.folder || r.file)) || '')).filter(Boolean))]
+        : where ? [where] : [];
+      countEl.title = locs.length
+        ? `Already saved:\n${locs.slice(0, 6).join('\n')}${locs.length > 6 ? `\n+${locs.length - 6} more` : ''}`
+        : 'Already saved before';
+    } else {
+      flash(`Already in <b>${escHtml(shortWhere)}</b>`, 'warn', 8000);
+      countEl.title = `Already saved: ${where}`;
+    }
+    if (rec && rec.downloadId != null) {
+      lastSavedId = rec.downloadId;
+      showReveal(8000, 'reveal');
+      revealFromDup = true;
+    }
+    const fromDownload = Array.isArray(items) && items.length > 0;
+    if (fromDownload || tile || item) {
+      pendingDup = { tile, item, items: fromDownload ? items : null, rec };
+      btn.anyway.querySelector('.alabel').textContent = fromDownload ? 'Save anyway' : 'Pick anyway';
+      btn.anyway.title = fromDownload
+        ? count > 1 ? `Download these ${count} again anyway` : 'Download this again anyway'
+        : 'Add this to your picks anyway';
+      btn.anyway.hidden = false;
+      anywayTimer = setTimeout(clearPendingDup, 8000);
+    }
+  }
 
   function runAct(act, how = 'click') {
     if (act === 'start') {
@@ -1041,6 +1262,39 @@
       }
     } else if (act === 'all') selectAllLoaded();
     else if (act === 'clear') clearTray();
+    else if (act === 'anyway') {
+      const dup = pendingDup;
+      clearPendingDup();
+      clearTimeout(flashTimer);
+      flashTimer = null;
+      countEl.title = '';
+      if (!dup) {
+        render();
+        return;
+      }
+      if (dup.items && dup.items.length) {
+        const forced = dup.items.map((it) => ({ ...it, forceDuplicate: true }));
+        download(forced, { forceDuplicate: true });
+      } else if (dup.tile && dup.tile.isConnected) {
+        const id = dup.tile.getAttribute(ID_ATTR);
+        if (id) {
+          const built = buildItem(id, dup.tile, mainMedia(dup.tile));
+          built.forceDuplicate = true;
+          state.tray.set(id, built);
+          dup.tile.setAttribute(SEL_ATTR, '');
+          persist();
+          render();
+        }
+      } else if (dup.item && dup.item.id) {
+        const forcedItem = { ...dup.item, forceDuplicate: true };
+        state.tray.set(forcedItem.id, forcedItem);
+        document.querySelectorAll(`[${ID_ATTR}="${CSS.escape(forcedItem.id)}"]`).forEach((t) => decorate(t));
+        persist();
+        render();
+      } else {
+        render();
+      }
+    }
     else if (act === 'retry') {
       const failed = [...state.tray.values()].filter((it) => it._err);
       if (failed.length) download(failed);
@@ -1264,6 +1518,7 @@
     clearTimeout(flashTimer);
     setStatus(html, cls);
     countEl.hidden = false;
+    sep1.hidden = false;
     flashTimer = setTimeout(() => {
       flashTimer = null;
       render();
@@ -1278,12 +1533,14 @@
   };
   function showReveal(ms = 7000, act = 'reveal') {
     clearTimeout(revealTimer);
+    revealFromDup = false;
     btn.reveal.dataset.act = act;
     btn.reveal.querySelector('.rlabel').textContent = ACTIONS[act][0];
     btn.reveal.title = ACTIONS[act][1];
     btn.reveal.hidden = false;
     btn.folder.hidden = true; // Show in Finder does the same job while it's up
     revealTimer = setTimeout(() => {
+      revealFromDup = false;
       btn.reveal.hidden = true;
       btn.folder.hidden = false;
     }, ms);
@@ -1628,13 +1885,21 @@
   };
   function thumb(it) {
     const cell = document.createElement('div');
-    const wasSaved = !it._err && savedHistoryIds.has(it.id);
+    const savedRec = !it._err && (savedRecordForItem(it) || (savedHistoryIds.has(it.id) ? {} : null));
+    const wasSaved = !!savedRec;
+    const savedWhere =
+      savedRec && (savedRec.folder || savedRec.file)
+        ? globalThis.PinpickDedupe
+          ? PinpickDedupe.whereLabel(savedRec)
+          : savedRec.folder || savedRec.file
+        : '';
     cell.className = `tpick${it._err ? ' failed' : ''}`;
     const a = document.createElement('a');
     const link = linkOf(it);
     if (link) Object.assign(a, { href: link, target: '_blank', rel: 'noreferrer' });
     const name = String(it.text || it.title || it.alt || S.item).split('\n')[0].slice(0, 90);
-    const baseTitle = `${it.handle ? `@${it.handle}: ` : ''}${name}${wasSaved ? ' · Already saved before' : ''}${link ? '\nOpen in a new tab' : ''}`;
+    const savedNote = wasSaved ? (savedWhere ? ` · Already saved in ${savedWhere}` : ' · Already saved before') : '';
+    const baseTitle = `${it.handle ? `@${it.handle}: ` : ''}${name}${savedNote}${link ? '\nOpen in a new tab' : ''}`;
     a.title = it._err ? `Failed: ${it._err}\n${baseTitle}` : baseTitle;
     const img = new Image();
     img.alt = name;
@@ -1671,7 +1936,10 @@
     const count = new Map();
     all.forEach((it) => count.set(siteOf(it), (count.get(siteOf(it)) || 0) + 1));
     if (!count.has(tSite)) tSite = '';
-    const now = `${tSite}|${all.map((it) => `${it.id}:${it._err || ''}:${savedHistoryIds.has(it.id) ? 1 : 0}`).join()}`;
+    const now = `${tSite}|${all.map((it) => {
+      const rec = savedRecordForItem(it);
+      return `${it.id}:${it._err || ''}:${savedHistoryIds.has(it.id) ? 1 : 0}:${rec ? `${rec.folder || ''}|${rec.file || ''}` : ''}`;
+    }).join()}`;
     if (now === tShown) return;
     tShown = now;
 
@@ -1743,6 +2011,7 @@
     ytFormat: 'mp4',
     ytVideoQuality: 'max',
     ytAudioQuality: '320',
+    skipDuplicates: true,
   };
   const OWN_ROOT = { x: 'rootX', instagram: 'rootInstagram', youtube: 'rootYouTube' }[S.id]; // Pinterest uses the main folder
   const cpop = $('.cpop');
@@ -1783,6 +2052,7 @@
       ytFormat: st.ytFormat === 'mp3' ? 'mp3' : 'mp4',
       ytVideoQuality: st.ytVideoQuality || 'max',
       ytAudioQuality: st.ytAudioQuality || '320',
+      skipDuplicates: st.skipDuplicates !== false,
     };
   }
   // X and Instagram picks get their own folder. Collections hold picks from every site, so they stay in the main one.
@@ -1904,7 +2174,10 @@
       const st = (await chrome.storage.local.get('pinpickSettings')).pinpickSettings || {};
       const next = { ...st, ...change(st) };
       await chrome.storage.local.set({ pinpickSettings: next });
+      const prevSkip = destPrefs.skipDuplicates;
+      const prevFmt = destPrefs.ytFormat;
       setDestPrefs(next);
+      if (destPrefs.skipDuplicates !== prevSkip || destPrefs.ytFormat !== prevFmt) refreshSavedBadges();
       render();
       if (cpopOpen()) paintCPop();
       if (fpopOpen()) paintFPop();
@@ -2096,12 +2369,17 @@
 
   let historySeen = false;
   try {
-    chrome.storage.local.get([CHOICE_KEY, 'pinpickSettings', HISTORY_KEY]).then((r) => {
+    chrome.storage.local.get([CHOICE_KEY, 'pinpickSettings', HISTORY_KEY, SAVED_INDEX_KEY]).then((r) => {
       choices = r[CHOICE_KEY] || {};
       const st = r.pinpickSettings || {};
       boardPrefs = { boardSecret: st.boardSecret !== false, boardAuto: st.boardAuto === true };
       setDestPrefs(st);
       if (!historySeen) loadHistoryIds(r[HISTORY_KEY]);
+      if (!savedIndexSeen) {
+        const idx = r[SAVED_INDEX_KEY];
+        savedIndex = idx && typeof idx === 'object' ? idx : {};
+      }
+      refreshSavedBadges();
       render();
       loadChosenFolder();
     });
@@ -2112,10 +2390,19 @@
         historySeen = true;
         loadHistoryIds(ch[HISTORY_KEY].newValue);
       }
+      if (ch[SAVED_INDEX_KEY]) {
+        savedIndexSeen = true;
+        const idx = ch[SAVED_INDEX_KEY].newValue;
+        savedIndex = idx && typeof idx === 'object' ? idx : {};
+        refreshSavedBadges();
+      }
       if (ch.pinpickSettings) {
+        const prevSkip = destPrefs.skipDuplicates;
+        const prevFmt = destPrefs.ytFormat;
         const st = ch.pinpickSettings.newValue || {};
         boardPrefs = { boardSecret: st.boardSecret !== false, boardAuto: st.boardAuto === true };
         setDestPrefs(st);
+        if (destPrefs.skipDuplicates !== prevSkip || destPrefs.ytFormat !== prevFmt) refreshSavedBadges();
         loadChosenFolder();
         if (popOpen()) paintPop();
       }
@@ -2192,7 +2479,7 @@
     if (pick) download([{ ...pick, site: S.id, topic: 'Sounds', folder: `Sounds ${today()}`, day: today() }]);
   }
 
-  async function download(only) {
+  async function download(only, { forceDuplicate = false } = {}) {
     const items = only || [...state.tray.values()];
     if (!items.length || state.busy) return;
     items.forEach((it) => {
@@ -2207,6 +2494,7 @@
       ? items.filter((it) => /^\d+$/.test(String(it.pinId || '')) && !(choice.id && it.savedTo === choice.id))
       : [];
     closeAllPops();
+    clearPendingDup();
     state.busy = true;
     state.stopping = false;
     clearTimeout(flashTimer);
@@ -2227,7 +2515,7 @@
     const toBoard = pinItems.length ? saveToBoard(choice, topic, pinItems) : Promise.resolve(null);
     let res;
     try {
-      res = await chrome.runtime.sendMessage({ type: 'pinpick:download', items });
+      res = await chrome.runtime.sendMessage({ type: 'pinpick:download', items, forceDuplicate });
     } catch (err) {
       res = { ok: false, error: String((err && err.message) || err) };
     }
@@ -2259,9 +2547,10 @@
 
     try {
       if (!res || !res.ok) throw new Error((res && res.error) || 'No response');
-      // Remove only what saved (keeping failed, cancelled, or newly picked items in the tray).
-      if (Array.isArray(res.savedIds)) {
-        res.savedIds.forEach((id) => state.tray.delete(id));
+      // Remove what saved and what was skipped as already saved (keeping failed, cancelled, or newly picked items).
+      if (Array.isArray(res.savedIds) || Array.isArray(res.skippedIds)) {
+        (Array.isArray(res.savedIds) ? res.savedIds : []).forEach((id) => state.tray.delete(id));
+        (Array.isArray(res.skippedIds) ? res.skippedIds : []).forEach((id) => state.tray.delete(id));
       } else if (!res.failed && !res.cancelled) {
         items.forEach((it) => state.tray.delete(it.id));
       }
@@ -2271,6 +2560,21 @@
       });
       loadTray([...state.tray.values()]);
       persist();
+
+      const skippedCount = Number(res.skipped) || 0;
+      if (skippedCount > 0 && !res.saved && !res.failed && !res.cancelled) {
+        fill.style.transform = 'scaleX(0)';
+        const skippedIdSet = new Set(Array.isArray(res.skippedIds) ? res.skippedIds : []);
+        const skippedItems = skippedIdSet.size ? items.filter((it) => skippedIdSet.has(it.id)) : items;
+        const firstRec = (Array.isArray(res.skippedInfo) && res.skippedInfo[0]) || savedRecordForItem(skippedItems[0]) || {};
+        showDuplicateNotice(firstRec, {
+          items: skippedItems,
+          count: skippedCount,
+          records: Array.isArray(res.skippedInfo) ? res.skippedInfo : null,
+        });
+        loadChosenFolder();
+        return;
+      }
 
       if (res.cancelled) {
         fill.style.transform = 'scaleX(0)';
@@ -2290,30 +2594,31 @@
       if (k.gif) extras.push(`${k.gif} GIF${k.gif > 1 ? 's' : ''}`);
       if (res.sounds) extras.push(`${res.sounds} sound${res.sounds > 1 ? 's' : ''}`);
       const detail = extras.length ? ` · ${extras.join(', ')}` : '';
+      const skipNote = skippedCount > 0 ? ` · ${skippedCount} already saved` : '';
       // Keep the message and Show in Finder up for the same time, so nothing shifts under the cursor.
       const hold = res.saved ? 10000 : 6000;
       if (res.cancelled) {
         const stopped = res.saved ? `Stopped · Saved ${res.saved}${detail}` : 'Stopped';
-        flash(`${stopped}${res.failed ? ` · ${res.failed} failed` : ''}${pinNote}`, 'warn', hold);
+        flash(`${stopped}${res.failed ? ` · ${res.failed} failed` : ''}${skipNote}${pinNote}`, 'warn', hold);
       } else if (res.failed) {
-        flash(`Saved ${res.saved}${detail} · ${res.failed} failed${pinNote}`, 'warn', hold);
+        flash(`Saved ${res.saved}${detail} · ${res.failed} failed${skipNote}${pinNote}`, 'warn', hold);
         if (res.error) countEl.title = res.error;
-      } else if (k.still) flash(`Saved ${res.saved}${detail} · ${k.still} as still${pinNote}`, 'warn', hold);
-      else if (res.silent) flash(`Saved ${res.saved}${detail} · ${res.silent} without sound${pinNote}`, 'warn', hold);
-      else if (pinWarn) flash(`Saved ${res.saved}${detail}${pinNote}`, 'warn', hold);
+      } else if (k.still) flash(`Saved ${res.saved}${detail} · ${k.still} as still${skipNote}${pinNote}`, 'warn', hold);
+      else if (res.silent) flash(`Saved ${res.saved}${detail} · ${res.silent} without sound${skipNote}${pinNote}`, 'warn', hold);
+      else if (pinWarn) flash(`Saved ${res.saved}${detail}${skipNote}${pinNote}`, 'warn', hold);
       else if (res.folderNeedsOk) {
-        flash(`Saved ${res.saved}${detail}${pinNote} · to Downloads`, 'warn', hold);
+        flash(`Saved ${res.saved}${detail}${skipNote}${pinNote} · to Downloads`, 'warn', hold);
         countEl.title = `Pinpick needs your OK to use “${res.folder}” again (browsers ask after a restart), so these went to Downloads. Reconnect it and the next ones go there.`;
       } else if (res.flatNew) {
-        flash(`Saved ${res.saved}${detail}${pinNote} · straight to Downloads`, 'warn', hold);
+        flash(`Saved ${res.saved}${detail}${skipNote}${pinNote} · straight to Downloads`, 'warn', hold);
         countEl.title =
           "This browser saves every download straight into its download folder and skips the folders Pinpick asks for. Pinpick now names files after their search (\"ui animation 2026-12-18 – 01_….jpg\") so each batch stays together. Or choose a folder for Pinpick and it keeps real folders.";
       } else if (res.inFolder) {
         const where = (res.folderPath || res.folder || '').split('/').slice(-2).join(' › ');
-        flash(`Saved ${res.saved}${detail}${pinNote} → ${escHtml(where)} ✓`, 'ok', hold);
+        flash(`Saved ${res.saved}${detail}${skipNote}${pinNote} → ${escHtml(where)} ✓`, 'ok', hold);
         countEl.title = `In your folder: ${res.folderPath || res.folder}`;
       }
-      else flash(`Saved ${res.saved}${detail}${pinNote} ✓`, 'ok', hold);
+      else flash(`Saved ${res.saved}${detail}${skipNote}${pinNote} ✓`, 'ok', hold);
       lastSavedId = res.lastDownloadId ?? null;
       loadChosenFolder(); // a new collection, or a location Pinpick just learned about
       // The next step: reconnect the folder, offer one where folders get dropped, or Show in Finder.

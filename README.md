@@ -35,7 +35,7 @@ The version number is on that card, and what's new is in the [changelog](CHANGEL
 | Pick everything loaded | **Select all** or <kbd>⌘</kbd><kbd>A</kbd> |
 | Go deeper into a pin | Hover, then **Open**, or <kbd>⌘</kbd>-click |
 | Add the pin you're viewing | **Add this pin** |
-| Save | **Download** or <kbd>Return</kbd> (press **Stop** anytime while saving to cancel; failed picks stay in your tray with **Retry**) |
+| Save | **Download** or <kbd>Return</kbd> (press **Stop** anytime while saving to cancel; failed picks stay in your tray with **Retry**; already-saved items are skipped automatically with **Show in Finder** and **Save anyway** overrides) |
 | Stop selecting | **Done** or <kbd>Esc</kbd> |
 
 Picks are kept while you scroll, search, open pins, reload or switch tabs, until you download or clear them.
