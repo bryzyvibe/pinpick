@@ -5,220 +5,1076 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pinpick settings</title>
 <style>
-  :root { color-scheme: light dark; --bg:#f5f5f7; --card:#fff; --ink:#1d1d1f; --dim:#6e6e73; --line:rgba(0,0,0,.09); --blue:#0A84FF; --field:#f2f2f5; --sel:rgba(10,132,255,.08); }
-  @media (prefers-color-scheme: dark) { :root { --bg:#0b0b0c; --card:#161618; --ink:#f5f5f7; --dim:#98989d; --line:rgba(255,255,255,.1); --field:#232326; --sel:rgba(10,132,255,.16); } }
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f5f8;
+    --rail: #eceef3;
+    --card: #ffffff;
+    --card-hover: #f8f9fc;
+    --ink: #11131b;
+    --dim: #5c6478;
+    --muted: #8b93a7;
+    --line: rgba(17, 19, 27, 0.08);
+    --line-strong: rgba(17, 19, 27, 0.14);
+    --blue: #2563EB;
+    --blue-hi: #3B82F6;
+    --blue-soft: rgba(37, 99, 235, 0.11);
+    --blue-glow: rgba(37, 99, 235, 0.24);
+    --field: #eef0f5;
+    --field-hover: #e4e7ef;
+    --sel: rgba(37, 99, 235, 0.08);
+    --warn: #B45309;
+    --warnbg: rgba(245, 158, 11, 0.12);
+    --warnline: rgba(245, 158, 11, 0.26);
+    --ok: #16A34A;
+    --danger: #DC2626;
+    --surface-inset: rgba(17, 19, 27, 0.03);
+    --card-shadow: 0 1px 2px rgba(17, 19, 27, 0.04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #090a0f;
+      --rail: #0c0e14;
+      --card: #11131b;
+      --card-hover: #151823;
+      --ink: #f3f5f9;
+      --dim: #8b93a7;
+      --muted: #5c6478;
+      --line: rgba(255, 255, 255, 0.07);
+      --line-strong: rgba(255, 255, 255, 0.13);
+      --blue: #2F74FF;
+      --blue-hi: #4B8BFF;
+      --blue-soft: rgba(47, 116, 255, 0.16);
+      --blue-glow: rgba(47, 116, 255, 0.34);
+      --field: #161924;
+      --field-hover: #1d2130;
+      --sel: rgba(47, 116, 255, 0.12);
+      --warn: #FFB340;
+      --warnbg: rgba(255, 159, 10, 0.12);
+      --warnline: rgba(255, 159, 10, 0.26);
+      --ok: #30D158;
+      --danger: #FF453A;
+      --surface-inset: rgba(255, 255, 255, 0.025);
+      --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 2px 10px rgba(0, 0, 0, 0.24);
+    }
+  }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
-  main { max-width: 620px; margin: 0 auto; padding: 56px 24px 72px; }
-  header { display:flex; align-items:center; gap:14px; }
-  header img { width:44px; height:44px; border-radius:11px; }
-  h1 { font-size: 26px; letter-spacing:-.02em; margin:0; line-height:1.15; }
-  .lede { color:var(--dim); margin: 10px 0 28px; font-size:16px; text-wrap: pretty; }
-  .welcome { background: var(--sel); border-radius: 14px; padding: 14px 16px; margin: 0 0 24px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding: 18px 20px; margin-bottom: 14px; }
-  h2 { font-size: 13px; font-weight:600; text-transform: uppercase; letter-spacing:.06em; color:var(--dim); margin: 0 0 10px; }
-  .path { font: 13.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace; word-break: break-all; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 14.5px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  @media (prefers-color-scheme: dark) {
+    body {
+      background-image:
+        radial-gradient(880px 480px at 80% -8%, rgba(47, 116, 255, 0.13), transparent 62%),
+        radial-gradient(620px 380px at 16% 24%, rgba(75, 139, 255, 0.05), transparent 65%);
+      background-attachment: fixed;
+    }
+  }
+
+  /* ---- 2-column Studio App Shell ---- */
+  .shell {
+    display: grid;
+    grid-template-columns: 236px minmax(0, 1fr);
+    min-height: 100dvh;
+  }
+
+  /* ---- Left Obsidian Sidebar ---- */
+  .sidebar {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    overflow-y: auto;
+    background: var(--rail);
+    border-right: 1px solid var(--line);
+    padding: 20px 12px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .rail-top-row {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .rail-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 10px;
+    text-decoration: none;
+    color: var(--ink);
+  }
+  .rail-brand img {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+    flex: none;
+  }
+  .rail-brand span {
+    font-size: 15.5px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .rail-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .rail-label {
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 0 10px 6px;
+    user-select: none;
+  }
+  .nav, .sec-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .nav a, .sec-nav a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    font-size: 13.5px;
+    font-weight: 550;
+    color: var(--dim);
+    text-decoration: none;
+    border: 1px solid transparent;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .nav a svg, .sec-nav a svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    color: var(--muted);
+    transition: color 140ms ease, filter 140ms ease;
+  }
+  .nav a:hover, .sec-nav a:hover {
+    background: var(--surface-inset);
+    color: var(--ink);
+  }
+  .nav a:hover svg, .sec-nav a:hover svg {
+    color: var(--dim);
+  }
+  .nav a[aria-current="page"] {
+    background: var(--card);
+    border-color: var(--line);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  }
+  .nav a[aria-current="page"] svg {
+    color: var(--blue-hi);
+    filter: drop-shadow(0 0 8px var(--blue-glow));
+  }
+  @media (prefers-color-scheme: dark) {
+    .nav a[aria-current="page"] {
+      background: linear-gradient(180deg, rgba(47, 116, 255, 0.14) 0%, rgba(47, 116, 255, 0.06) 100%);
+      border-color: rgba(75, 139, 255, 0.24);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 16px rgba(47, 116, 255, 0.12);
+    }
+  }
+  .sec-nav a {
+    font-size: 13px;
+    padding: 7px 10px;
+  }
+  .sec-nav a[aria-current="true"] {
+    color: var(--ink);
+    background: var(--surface-inset);
+  }
+  .sec-nav a[aria-current="true"] svg {
+    color: var(--blue-hi);
+  }
+
+  /* ---- Right Main Canvas ---- */
+  .main {
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 36px 40px 88px;
+  }
+  .page-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 28px;
+  }
+  .head-badge {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    flex: none;
+    display: grid;
+    place-items: center;
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    color: var(--blue);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    .head-badge {
+      background: radial-gradient(circle at 30% 20%, #1c2235 0%, #10131c 72%);
+      border-color: rgba(75, 139, 255, 0.26);
+      color: var(--blue-hi);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 4px 18px rgba(47, 116, 255, 0.18);
+    }
+  }
+  .head-badge svg { width: 20px; height: 20px; }
+  h1 {
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    margin: 0;
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+  .lede {
+    color: var(--dim);
+    margin: 3px 0 0;
+    font-size: 14.5px;
+    text-wrap: pretty;
+  }
+
+  /* ---- Cards ---- */
+  .welcome {
+    background: var(--blue-soft);
+    border: 1px solid rgba(47, 116, 255, 0.25);
+    border-radius: 14px;
+    padding: 14px 16px;
+    margin: 0 0 18px;
+    font-size: 14px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 20px 22px;
+    margin-bottom: 16px;
+    box-shadow: var(--card-shadow);
+    scroll-margin-top: 24px;
+    transition: border-color 160ms ease, background-color 160ms ease;
+  }
+  .card:hover {
+    border-color: var(--line-strong);
+  }
+  h2 {
+    font-size: 11.5px;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--muted);
+    margin: 0 0 12px;
+  }
+  .subhead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0 0 10px;
+  }
+  .subhead h2 { margin: 0; }
+  .pill-count {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--dim);
+    background: var(--field);
+    border: 1px solid var(--line);
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .path { font: 13px/1.45 ui-monospace, "SF Mono", Menlo, monospace; word-break: break-all; }
   .path .dim { color: var(--dim); }
-  .folder { font-size: 19px; font-weight: 600; letter-spacing: -.01em; word-break: break-word; }
+  .folder { font-size: 18px; font-weight: 650; letter-spacing: -0.015em; word-break: break-word; }
   .folder .dim { color: var(--dim); font-weight: 500; }
   #inside { margin-top: 6px; }
-  #inside .path, .flat .path { font-size: 13px; background: var(--field); padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
-  .flat { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 14px; background: rgba(255,159,10,.12); color: var(--ink); }
-  .row { display:flex; gap:10px; align-items:center; flex-wrap: wrap; }
-  input[type=text] { flex:1; min-width: 200px; font: inherit; color: inherit; background: var(--field); border: 1px solid transparent; border-radius: 10px; padding: 9px 12px; outline: none; }
-  input[type=text]:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(10,132,255,.2); }
-  button { font: inherit; font-weight: 600; border:0; border-radius: 999px; padding: 8px 16px; cursor: pointer; background: var(--field); color: inherit; }
-  button.primary { background: var(--blue); color:#fff; }
-  button:active { transform: scale(.97); }
-  .choices { display:grid; gap:8px; }
-  label.choice { display:flex; gap:12px; align-items:flex-start; padding: 11px 13px; border-radius: 12px; border:1px solid var(--line); cursor:pointer; }
-  label.choice:has(input:checked) { border-color: var(--blue); background: var(--sel); }
-  .chips { display:flex; flex-wrap:wrap; gap:8px; }
-  .chips label { position:relative; cursor:pointer; }
-  .chips input { position:absolute; opacity:0; pointer-events:none; }
-  .chips span { display:inline-flex; align-items:center; height:34px; padding:0 13px; border-radius:999px; border:1px solid var(--line); background:var(--field); font-size:13.5px; font-weight:600; }
-  .chips label:has(input:checked) span { border-color: var(--blue); background: var(--sel); color: var(--blue); }
-  .chips label:has(input:focus-visible) span { outline: 2px solid var(--blue); outline-offset: 1px; }
-  label.choice input { margin: 3px 0 0; accent-color: var(--blue); }
-  .choice b { font-weight: 600; display:block; }
-  .choice span { color: var(--dim); font-size: 13.5px; }
-  .note { color: var(--dim); font-size: 14px; margin: 10px 0 0; }
-  .saved { color: #30D158; font-size: 13.5px; font-weight: 600; opacity: 0; transition: opacity .2s; }
+  #inside .path, .flat .path {
+    font-size: 12.5px;
+    background: var(--field);
+    border: 1px solid var(--line);
+    padding: 1px 6px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+  .flat {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    font-size: 13.5px;
+    background: var(--warnbg);
+    border: 1px solid var(--warnline);
+    color: var(--ink);
+  }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+  /* ---- Inputs & Buttons ---- */
+  input[type=text] {
+    flex: 1;
+    min-width: 200px;
+    font: inherit;
+    color: inherit;
+    background: var(--field);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 9px 12px;
+    outline: none;
+    transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+  }
+  input[type=text]:hover {
+    background: var(--field-hover);
+    border-color: var(--line-strong);
+  }
+  input[type=text]:focus {
+    background: var(--card);
+    border-color: var(--blue-hi);
+    box-shadow: 0 0 0 3px var(--blue-soft);
+  }
+  button {
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 8px 15px;
+    cursor: pointer;
+    background: var(--field);
+    color: inherit;
+    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+  }
+  button:hover {
+    background: var(--field-hover);
+    border-color: var(--line-strong);
+  }
+  button.primary {
+    background: linear-gradient(180deg, var(--blue-hi) 0%, var(--blue) 100%);
+    color: #fff;
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22), 0 0 18px var(--blue-glow), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+  button.primary:hover {
+    background: linear-gradient(180deg, #5c97ff 0%, #3b7eff 100%);
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), 0 0 24px var(--blue-glow), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+    color: #fff;
+  }
+  button:active { transform: scale(0.97); }
+  button:focus-visible, a:focus-visible, summary:focus-visible, input[type=checkbox]:focus-visible, input[type=radio]:focus-visible {
+    outline: 2px solid var(--blue-hi);
+    outline-offset: 2px;
+  }
+
+  /* ---- Sleek Native Toggle Switch (styled on real <input type="checkbox">) ---- */
+  input.toggle {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    width: 42px;
+    height: 24px;
+    margin: 0;
+    flex: none;
+    border-radius: 999px;
+    background: var(--field-hover);
+    border: 1px solid var(--line-strong);
+    cursor: pointer;
+    transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  }
+  input.toggle::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
+    transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  input.toggle:checked {
+    background: linear-gradient(180deg, var(--blue-hi) 0%, var(--blue) 100%);
+    border-color: var(--blue-hi);
+    box-shadow: 0 0 14px var(--blue-glow);
+  }
+  input.toggle:checked::after {
+    transform: translateX(18px);
+  }
+  input.toggle:disabled {
+    opacity: 0.55;
+    cursor: default;
+    box-shadow: none;
+  }
+
+  /* ---- SetRush Integration-style Site Rows ---- */
+  .site-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--surface-inset);
+  }
+  .site-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 13px 15px;
+    cursor: pointer;
+    transition: background-color 140ms ease;
+  }
+  .site-row + .site-row {
+    border-top: 1px solid var(--line);
+  }
+  .site-row:hover {
+    background: var(--card-hover);
+  }
+  .site-row.static {
+    cursor: default;
+  }
+  .site-ico {
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--line);
+  }
+  .site-ico svg { width: 18px; height: 18px; }
+  .site-ico.pin { background: rgba(230, 0, 35, 0.13); color: #E60023; border-color: rgba(230, 0, 35, 0.22); }
+  .site-ico.x { background: rgba(128, 134, 150, 0.14); color: var(--ink); border-color: var(--line-strong); }
+  .site-ico.ig { background: rgba(225, 48, 108, 0.13); color: #E1306C; border-color: rgba(225, 48, 108, 0.24); }
+  .site-ico.yt { background: rgba(255, 59, 48, 0.13); color: #FF3B30; border-color: rgba(255, 59, 48, 0.22); }
+  @media (prefers-color-scheme: dark) {
+    .site-ico.pin { color: #FF4D6A; }
+    .site-ico.ig { color: #F45B93; }
+    .site-ico.yt { color: #FF554A; }
+  }
+  .site-copy {
+    flex: 1;
+    min-width: 0;
+  }
+  .site-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    font-size: 14.5px;
+    line-height: 1.3;
+  }
+  .site-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--blue-soft);
+    color: var(--blue-hi);
+  }
+  .site-desc {
+    display: block;
+    color: var(--dim);
+    font-size: 13px;
+    margin-top: 2px;
+    line-height: 1.4;
+  }
+
+  /* ---- Collections & Existing Folders ---- */
+  .chip-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .col-chip {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    background: var(--field);
+    border: 1px solid var(--line);
+    padding: 2px 4px 2px 11px;
+    gap: 2px;
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+  .col-chip:hover {
+    border-color: var(--line-strong);
+    background: var(--field-hover);
+  }
+  .col-chip.active {
+    background: var(--blue-soft);
+    border-color: rgba(75, 139, 255, 0.45);
+  }
+  .col-name {
+    border: 0;
+    background: transparent;
+    padding: 4px 4px 4px 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 0;
+  }
+  .col-name:hover { background: transparent; border-color: transparent; }
+  .col-chip.active .col-name { color: var(--blue-hi); }
+  .col-name svg { width: 13px; height: 13px; color: var(--muted); flex: none; }
+  .col-chip.active .col-name svg { color: var(--blue-hi); }
+  .col-del {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 1;
+    display: inline-grid;
+    place-items: center;
+  }
+  .col-del:hover {
+    background: rgba(255, 69, 58, 0.16);
+    color: var(--danger);
+    border-color: transparent;
+  }
+  .folder-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: var(--surface-inset);
+    border: 1px solid var(--line);
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--ink);
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+  .folder-chip:hover {
+    background: var(--field-hover);
+    border-color: var(--line-strong);
+  }
+  .folder-chip.active {
+    background: var(--blue-soft);
+    border-color: rgba(75, 139, 255, 0.45);
+    color: var(--blue-hi);
+  }
+  .folder-chip svg { width: 13px; height: 13px; color: var(--blue-hi); flex: none; }
+  .folder-chip .top {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--dim);
+    background: var(--field);
+    padding: 0 6px;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+  }
+  .synced-divider {
+    height: 1px;
+    background: var(--line);
+    margin: 16px 0 14px;
+  }
+  .synced-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--dim);
+    margin: 0 0 10px;
+  }
+  .tip-box {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--blue-soft);
+    border: 1px solid rgba(47, 116, 255, 0.22);
+    font-size: 13.5px;
+    line-height: 1.48;
+    color: var(--ink);
+  }
+  .tip-box svg {
+    width: 17px;
+    height: 17px;
+    flex: none;
+    margin-top: 2px;
+    color: var(--blue-hi);
+  }
+
+  /* ---- Choice Rows & Quality Chips ---- */
+  .choices { display: grid; gap: 8px; }
+  label.choice {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 11px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--surface-inset);
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+  label.choice:hover {
+    border-color: var(--line-strong);
+    background: var(--card-hover);
+  }
+  label.choice:has(input:checked) {
+    border-color: rgba(75, 139, 255, 0.55);
+    background: var(--sel);
+  }
+  label.choice.toggle-row {
+    align-items: center;
+    justify-content: space-between;
+  }
+  label.choice.toggle-row > div {
+    flex: 1;
+    min-width: 0;
+  }
+  label.choice input[type=radio] { margin: 3px 0 0; accent-color: var(--blue); }
+  .choice b { font-weight: 600; display: block; font-size: 14px; }
+  .choice span { color: var(--dim); font-size: 13px; display: block; margin-top: 1px; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chips label { position: relative; cursor: pointer; }
+  .chips input { position: absolute; opacity: 0; pointer-events: none; }
+  .chips span {
+    display: inline-flex;
+    align-items: center;
+    height: 33px;
+    padding: 0 13px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--field);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--dim);
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  }
+  .chips label:hover span { background: var(--field-hover); color: var(--ink); }
+  .chips label:has(input:checked) span {
+    border-color: var(--blue-hi);
+    background: var(--blue-soft);
+    color: var(--blue-hi);
+    box-shadow: 0 0 12px rgba(47, 116, 255, 0.16);
+  }
+  .chips label:has(input:focus-visible) span { outline: 2px solid var(--blue-hi); outline-offset: 1px; }
+
+  .note { color: var(--dim); font-size: 13.5px; margin: 10px 0 0; line-height: 1.5; }
+  .note a { color: var(--blue-hi); text-decoration: none; font-weight: 550; }
+  .note a:hover { text-decoration: underline; }
+  .saved { color: var(--ok); font-size: 13px; font-weight: 600; opacity: 0; transition: opacity 0.2s; }
   .saved.show { opacity: 1; }
-  details { margin-top: 6px; }
-  summary { cursor: pointer; font-weight: 600; }
-  details p { color: var(--dim); font-size: 14px; margin: 8px 0 0; }
+
+  details { margin-top: 8px; }
+  summary { cursor: pointer; font-weight: 600; font-size: 14px; border-radius: 6px; padding: 2px 0; }
+  summary:hover { color: var(--blue-hi); }
+  details p { color: var(--dim); font-size: 13.5px; margin: 8px 0 0; }
+
   .card.lit { animation: lit 1.6s ease-out; }
-  @keyframes lit { 0%, 40% { box-shadow: 0 0 0 3px var(--blue); } 100% { box-shadow: 0 0 0 3px transparent; } }
-  .ask { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-size: 14px; background: rgba(255,159,10,.12); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  @keyframes lit {
+    0%, 40% { box-shadow: 0 0 0 2px var(--blue-hi), 0 0 26px var(--blue-glow); }
+    100% { box-shadow: var(--card-shadow); }
+  }
+  .ask {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    font-size: 13.5px;
+    background: var(--warnbg);
+    border: 1px solid var(--warnline);
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
   .ask span { flex: 1; min-width: 220px; }
-  .note a { color: var(--blue); }
-  code { font: 13px ui-monospace, "SF Mono", Menlo, monospace; background: var(--field); padding: 1px 5px; border-radius: 5px; }
+  .warn {
+    margin-top: 12px;
+    padding: 11px 14px;
+    border-radius: 12px;
+    font-size: 13.5px;
+    background: var(--warnbg);
+    border: 1px solid var(--warnline);
+    color: var(--ink);
+  }
+  code {
+    font: 12.5px ui-monospace, "SF Mono", Menlo, monospace;
+    background: var(--field);
+    border: 1px solid var(--line);
+    padding: 1px 5px;
+    border-radius: 5px;
+  }
+
+  /* ---- Diagnostics ---- */
+  .diag-count { color: var(--dim); font-weight: 500; font-size: 13px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  .diag-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0 10px; }
+  .diag-bar button { padding: 6px 13px; font-size: 13px; }
+  .diag-list {
+    font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
+    background: var(--field);
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    padding: 8px 12px;
+    max-height: 280px;
+    overflow: auto;
+  }
+  .diag-row { display: flex; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+  .diag-row:last-child { border-bottom: 0; }
+  .diag-time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .diag-ev { flex: none; font-weight: 600; color: var(--ink); }
+  .diag-detail { flex: 1; min-width: 0; color: var(--dim); word-break: break-word; }
+  .diag-empty { color: var(--dim); padding: 6px 0; font-family: inherit; font-size: 13.5px; }
+
+  /* ---- Responsive collapse at <= 820px ---- */
+  @media (max-width: 820px) {
+    .shell { grid-template-columns: 1fr; }
+    .sidebar {
+      position: static;
+      height: auto;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+      padding: 14px 18px 12px;
+      gap: 12px;
+    }
+    .rail-top-row {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .rail-label { display: none; }
+    .nav {
+      flex-direction: row;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .nav a { padding: 6px 11px; }
+    .sec-nav {
+      flex-direction: row;
+      overflow-x: auto;
+      gap: 4px;
+      padding-bottom: 2px;
+    }
+    .sec-nav a { white-space: nowrap; flex: none; }
+    .main { padding: 26px 20px 64px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition: none !important; }
+    .card.lit { animation: none; }
+    button:active { transform: none; }
+  }
 </style>
 </head>
 <body>
-<main>
-  <header>
-    <img src="icons/icon128.png" alt="">
-    <h1>Pinpick settings</h1>
-  </header>
-  <p class="lede">Choose where your picks go and how they're sorted.</p>
-
-  <div class="welcome" id="welcome" hidden>
-    <b>Pinpick is installed.</b> Open any Pinterest board or search and press <b>Select</b> at the bottom of the page. Check where your files will go below; you can come back here anytime by right-clicking Pinpick's toolbar icon and choosing <b>Settings…</b>
-  </div>
-
-  <div class="card" id="folderCard">
-    <h2>Your Pinpick folder</h2>
-    <div class="folder" id="preview"></div>
-    <p class="note" id="inside"></p>
-    <div class="ask" id="needsOk" hidden>
-      <span><b>Pinpick needs your OK to use this folder again.</b> Browsers ask once after a restart. Until then, picks go to Downloads.</span>
-      <button class="primary" id="allow">Allow</button>
-    </div>
-    <div class="flat" id="flat" hidden>
-      <b>This browser skips folders.</b> It saves every download straight into its download folder and ignores the folders Pinpick asks for (Cra did this before 1.0.3). For now Pinpick puts the folder name at the start of each file name, like <span class="path" id="flatExample"></span>. <b>Choose a folder</b> below and your picks keep real folders.
-    </div>
-    <div class="row" style="margin-top:14px">
-      <button class="primary" id="open">Open folder</button>
-      <button id="choose">Choose a folder…</button>
-      <button id="useChosen" hidden></button>
-      <button id="useDownloads" hidden>Use Downloads instead</button>
-      <span class="saved" id="saved">Saved ✓</span>
-    </div>
-    <p class="note" id="chosenNote" hidden>Pinpick saves straight into this folder, in any browser. Show in Finder isn't available for it: browsers don't tell extensions where a folder you picked is. If you want that button, use Downloads instead.</p>
-    <p class="note" id="downloadsNote">Saved through your browser's downloads, so Show in Finder works. Or choose any folder, like one in Pictures, iCloud Drive or Dropbox.</p>
-  </div>
-
-  <div class="card" id="sitesCard">
-    <h2>Sites</h2>
-    <div class="choices">
-      <label class="choice"><input type="checkbox" checked disabled><div><b>Pinterest</b><span>Always on</span></div></label>
-      <label class="choice"><input type="checkbox" id="siteX"><div><b>X</b><span>Pick photos, videos and GIFs from posts on x.com. Your browser asks you to allow it.</span></div></label>
-      <label class="choice"><input type="checkbox" id="siteInstagram"><div><b>Instagram</b><span>Pick posts and reels on instagram.com, and keep a link to the sound each reel uses. Your browser asks you to allow it.</span></div></label>
-      <label class="choice"><input type="checkbox" id="siteYouTube"><div><b>YouTube</b><span>Pick videos on youtube.com and save them as MP4 (up to 4K where available) or MP3. Your browser asks you to allow it.</span></div></label>
-    </div>
-    <p class="note" id="siteNote" hidden></p>
-    <p class="note">On X, Instagram and YouTube, Pinpick reads the posts and videos already loaded in your tab. If Instagram only loaded a cover, it reads that post's public page without your login. On YouTube it asks YouTube's player service for the video's public formats from an open YouTube tab without your login (<code>credentials: 'omit'</code>), and closes any quiet tab it had to open for that. It never likes, shares, follows or posts, and it never sees your password.</p>
-    <p class="note"><a href="sounds.html">See your saved sounds</a></p>
-  </div>
-
-  <div class="card" id="nameCard">
-    <h2>Folder name</h2>
-    <div class="row">
-      <input type="text" id="root" spellcheck="false" autocomplete="off" placeholder="Pinterest Pins">
-      <button id="reset">Reset</button>
-    </div>
-    <p class="note">Use <code>/</code> for a folder inside a folder, like <code>Design/Pinterest</code>. Collections go here too, from every site.</p>
-  </div>
-
-  <div class="card" id="nameCardX" hidden>
-    <h2>Folder name for X</h2>
-    <div class="row">
-      <input type="text" id="rootX" spellcheck="false" autocomplete="off" placeholder="X Posts">
-      <button id="resetX">Reset</button>
-    </div>
-    <p class="note" id="noteX"></p>
-  </div>
-
-  <div class="card" id="nameCardInstagram" hidden>
-    <h2>Folder name for Instagram</h2>
-    <div class="row">
-      <input type="text" id="rootInstagram" spellcheck="false" autocomplete="off" placeholder="Instagram">
-      <button id="resetInstagram">Reset</button>
-    </div>
-    <p class="note" id="noteInstagram"></p>
-    <div class="choices" style="margin-top:12px">
-      <label class="choice"><input type="checkbox" id="soundFiles"><div><b>Save each video's sound as its own file</b><span>An <code>.m4a</code> next to the video, with the same name and the same length as the video.</span></div></label>
-    </div>
-  </div>
-
-  <div class="card" id="nameCardYouTube" hidden>
-    <h2>Folder name for YouTube</h2>
-    <div class="row">
-      <input type="text" id="rootYouTube" spellcheck="false" autocomplete="off" placeholder="YouTube">
-      <button id="resetYouTube">Reset</button>
-    </div>
-    <p class="note" id="noteYouTube"></p>
-    <h2 style="margin-top:18px">Save YouTube videos as</h2>
-    <div class="choices">
-      <label class="choice"><input type="radio" name="ytFormat" value="mp4"><div><b>MP4 video</b><span>Picture and sound together, in the best quality YouTube has (up to 4K where available).</span></div></label>
-      <label class="choice"><input type="radio" name="ytFormat" value="mp3"><div><b>MP3 audio</b><span>Just the sound, converted to MP3 in your browser on this Mac.</span></div></label>
-    </div>
-    <div id="ytVideoQualityRow">
-      <h2 style="margin-top:18px">MP4 quality</h2>
-      <div class="chips" role="radiogroup" aria-label="MP4 quality">
-        <label><input type="radio" name="ytVideoQuality" value="max"><span>Max</span></label>
-        <label><input type="radio" name="ytVideoQuality" value="2160"><span>2160p 4K</span></label>
-        <label><input type="radio" name="ytVideoQuality" value="1440"><span>1440p</span></label>
-        <label><input type="radio" name="ytVideoQuality" value="1080"><span>1080p</span></label>
-        <label><input type="radio" name="ytVideoQuality" value="720"><span>720p</span></label>
-        <label><input type="radio" name="ytVideoQuality" value="480"><span>480p</span></label>
-        <label><input type="radio" name="ytVideoQuality" value="360"><span>360p</span></label>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="rail-top-row">
+      <div class="rail-brand">
+        <img src="icons/icon128.png" alt="">
+        <span>Pinpick</span>
       </div>
-      <p class="note">Max keeps the sharpest picture YouTube offers. Lower qualities download faster and take less space. A quality higher than a video has gives you the best it has.</p>
-    </div>
-    <div id="ytAudioQualityRow" hidden>
-      <h2 style="margin-top:18px">MP3 quality</h2>
-      <div class="chips" role="radiogroup" aria-label="MP3 quality">
-        <label><input type="radio" name="ytAudioQuality" value="320"><span>320 kbps</span></label>
-        <label><input type="radio" name="ytAudioQuality" value="256"><span>256 kbps</span></label>
-        <label><input type="radio" name="ytAudioQuality" value="192"><span>192 kbps</span></label>
-        <label><input type="radio" name="ytAudioQuality" value="128"><span>128 kbps</span></label>
+      <div class="rail-group">
+        <div class="rail-label">Library</div>
+        <nav class="nav" aria-label="Pinpick pages">
+          <a href="sounds.html">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 15.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm9-2a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"/><path d="M8 15.5V5.5l9-2v10"/></svg>
+            <span>Sounds</span>
+          </a>
+          <a href="history.html">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6.5V10l2.5 1.5"/></svg>
+            <span>Recent saves</span>
+          </a>
+          <a href="options.html" aria-current="page">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 5.5h8m3 0h2M3.5 10h2m3 0h8M3.5 14.5h9m3 0h1"/><circle cx="13" cy="5.5" r="1.7"/><circle cx="7" cy="10" r="1.7"/><circle cx="14" cy="14.5" r="1.7"/></svg>
+            <span>Settings</span>
+          </a>
+        </nav>
       </div>
-      <p class="note">YouTube's sound is converted to MP3 in your browser. 320 kbps keeps the most detail; 128 kbps makes smaller files.</p>
     </div>
-  </div>
-
-  <div class="card">
-    <h2>Sort picks into</h2>
-    <div class="choices">
-      <label class="choice"><input type="radio" name="layout" value="search-date"><div><b>A folder per search and day</b><span>ui animation <span class="today"></span></span></div></label>
-      <label class="choice"><input type="radio" name="layout" value="search"><div><b>A folder per search</b><span>ui animation (new picks join the same folder)</span></div></label>
-      <label class="choice"><input type="radio" name="layout" value="date"><div><b>A folder per day</b><span class="today"></span></div></label>
-      <label class="choice"><input type="radio" name="layout" value="collection"><div style="flex:1"><b>One collection you name</b><span>Every pick goes into one folder, whatever you search, like an offline board. You can switch all of this from the folder button in Pinpick's bar, too.</span>
-        <div class="row" style="margin-top:8px"><input type="text" id="collection" spellcheck="false" autocomplete="off" placeholder="Brand moodboard"></div></div></label>
-      <label class="choice"><input type="radio" name="layout" value="none"><div><b>No subfolders</b><span>Everything in one folder</span></div></label>
+    <div class="rail-group">
+      <div class="rail-label">Sections</div>
+      <nav class="sec-nav" aria-label="Settings sections">
+        <a href="#folderCard" aria-current="true">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5a2 2 0 0 1 2-2h3.2l1.6 1.8H15a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7.8Z"/></svg>
+          <span>Folder &amp; Sorting</span>
+        </a>
+        <a href="#collectionsCard">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="6" height="5" rx="1.2"/><rect x="11" y="4" width="6" height="5" rx="1.2"/><rect x="3" y="11" width="6" height="5" rx="1.2"/><rect x="11" y="11" width="6" height="5" rx="1.2"/></svg>
+          <span>Collections</span>
+        </a>
+        <a href="#sitesCard">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M3.5 10h13M10 3a11 11 0 0 1 0 14M10 3a11 11 0 0 0 0 14"/></svg>
+          <span>Sites</span>
+        </a>
+        <a href="#nameCard">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h12M4 10h8M4 14h10"/></svg>
+          <span>Folder Names &amp; YouTube</span>
+        </a>
+        <a href="#backupCard">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5v8.5m0 0-3-3m3 3 3-3M4 14.5v1a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-1"/></svg>
+          <span>Backup &amp; Transfer</span>
+        </a>
+        <a href="#diagCard">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5h3l2-5 3.5 9 2-4H17"/></svg>
+          <span>Diagnostics</span>
+        </a>
+      </nav>
     </div>
-    <p class="note">Files are numbered in the order you picked them, carrying on from what's already in the folder, and named after the pin, like <code>01 Neon logo study.jpg</code>. A pin with no name at all gets your search instead: <code>02 ui animation.jpg</code>. X and Instagram picks start with who posted them: <code>03 @handle – First line of the post.mp4</code>. YouTube picks are named after the video: <code>04 How it works.mp4</code>.</p>
-  </div>
+  </aside>
 
-  <div class="card">
-    <h2>Pinterest boards</h2>
-    <p class="note" style="margin-top:0">While you select, the board button next to Download can also save your picks to one of your Pinterest boards, the way Pinterest's own Save button does. It's off until you choose a board, and Pinpick remembers your choice for each search.</p>
-    <div class="choices" style="margin-top:12px">
-      <label class="choice"><input type="checkbox" id="boardSecret"><div><b>Make new boards secret</b><span>Boards Pinpick makes for you stay private until you change them on Pinterest.</span></div></label>
-      <label class="choice"><input type="checkbox" id="boardAuto"><div><b>Start with the board named after your search</b><span>Searching “ui animation” picks your “ui animation” board, or offers to make it. You'll see it on the button before anything is saved.</span></div></label>
+  <main class="main">
+    <div class="page-head">
+      <div class="head-badge" aria-hidden="true">
+        <svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6h9m3.5 0h2.5M3.5 11h2.5m3.5 0h9M3.5 16h10m3.5 0h1.5"/><circle cx="14.2" cy="6" r="1.9"/><circle cx="7.8" cy="11" r="1.9"/><circle cx="15.2" cy="16" r="1.9"/></svg>
+      </div>
+      <div>
+        <h1>Pinpick settings</h1>
+        <p class="lede">Choose where your picks go, manage collections, and connect sites.</p>
+      </div>
     </div>
-    <p class="note">Pinpick saves through your logged-in Pinterest tab. It never sees your password.</p>
-  </div>
 
-  <div class="card" id="backupCard">
-    <h2>Backup &amp; transfer</h2>
-    <p class="note" style="margin-top:0">Move your sounds, collections, folder counters, board choices and settings to another browser or Mac. Browser site permissions (X, Instagram, YouTube) are switched on separately above.</p>
-    <div class="row" style="margin-top:12px">
-      <button class="primary" id="importBackup">Import backup…</button>
-      <button id="exportBackup">Export backup</button>
-      <input type="file" id="importFile" accept=".json,application/json" hidden>
+    <div class="welcome" id="welcome" hidden>
+      <b>Pinpick is installed.</b> Open any Pinterest board or search and press <b>Select</b> at the bottom of the page. Check where your files will go below; you can come back here anytime by right-clicking Pinpick's toolbar icon and choosing <b>Settings…</b>
     </div>
-    <p class="note" id="backupNote" hidden></p>
-  </div>
 
-  <div class="card">
-    <h2>Saving somewhere other than Downloads</h2>
-    <p class="note" style="margin-top:0">Two ways: <b>Choose a folder</b> above (only Pinpick's picks go there), or change your browser's download location (every download moves, and Pinpick follows it).</p>
-    <details>
-      <summary>How to change the browser's download location</summary>
-      <p><b>Dia and Chrome:</b> Settings → Downloads → Location → Change. <b>Cra:</b> Settings → Download location. <b>Arc:</b> Settings → Downloads. <b>Brave and Edge:</b> Settings → Downloads.</p>
-      <p>This moves new downloads from every site, not just Pinpick's.</p>
-    </details>
-    <details>
-      <summary>What if I move or rename the folder?</summary>
-      <p>Nothing breaks. Pinpick creates the folder again on your next download. Files you already saved stay where you put them. If you rename it, type the new name above so new picks go there too.</p>
-    </details>
-  </div>
-</main>
+    <div class="card" id="folderCard">
+      <h2>Your Pinpick folder</h2>
+      <div class="folder" id="preview"></div>
+      <p class="note" id="inside"></p>
+      <div class="ask" id="needsOk" hidden>
+        <span><b>Pinpick needs your OK to use this folder again.</b> Browsers ask once after a restart. Until then, picks go to Downloads.</span>
+        <button class="primary" id="allow">Allow</button>
+      </div>
+      <div class="flat" id="flat" hidden>
+        <b>This browser skips folders.</b> It saves every download straight into its download folder and ignores the folders Pinpick asks for (Cra did this before 1.0.3). For now Pinpick puts the folder name at the start of each file name, like <span class="path" id="flatExample"></span>. <b>Choose a folder</b> below and your picks keep real folders.
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button class="primary" id="open">Open folder</button>
+        <button id="choose">Choose a folder…</button>
+        <button id="useChosen" hidden></button>
+        <button id="useDownloads" hidden>Use Downloads instead</button>
+        <span class="saved" id="saved" role="status" aria-live="polite">Saved ✓</span>
+      </div>
+      <div class="warn" id="folderError" role="alert" hidden></div>
+      <p class="note" id="chosenNote" hidden>Pinpick saves straight into this folder, in any browser. Show in Finder isn't available for it: browsers don't tell extensions where a folder you picked is. If you want that button, use Downloads instead.</p>
+      <p class="note" id="downloadsNote">Saved through your browser's downloads, so Show in Finder works. Or choose any folder, like one in Pictures, iCloud Drive or Dropbox.</p>
+    </div>
+
+    <div class="card" id="sortCard">
+      <h2>Sort picks into</h2>
+      <div class="choices">
+        <label class="choice"><input type="radio" name="layout" value="search-date"><div><b>A folder per search and day</b><span>ui animation <span class="today"></span></span></div></label>
+        <label class="choice"><input type="radio" name="layout" value="search"><div><b>A folder per search</b><span>ui animation (new picks join the same folder)</span></div></label>
+        <label class="choice"><input type="radio" name="layout" value="date"><div><b>A folder per day</b><span class="today"></span></div></label>
+        <label class="choice"><input type="radio" name="layout" value="collection"><div style="flex:1"><b>One collection you name</b><span>Every pick goes into one folder, whatever you search, like an offline board. You can switch all of this from the folder button in Pinpick's bar, too.</span>
+          <div class="row" style="margin-top:8px"><input type="text" id="collection" aria-label="Collection folder name" spellcheck="false" autocomplete="off" placeholder="Brand moodboard"></div></div></label>
+        <label class="choice"><input type="radio" name="layout" value="none"><div><b>No subfolders</b><span>Everything in one folder</span></div></label>
+      </div>
+      <p class="note">Files are numbered in the order you picked them, carrying on from what's already in the folder, and named after the pin, like <code>01 Neon logo study.jpg</code>. A pin with no name at all gets your search instead: <code>02 ui animation.jpg</code>. X and Instagram picks start with who posted them: <code>03 @handle – First line of the post.mp4</code>. YouTube picks are named after the video: <code>04 How it works.mp4</code>.</p>
+    </div>
+
+    <div class="card" id="collectionsCard">
+      <div class="subhead">
+        <h2>Collections &amp; existing folders</h2>
+        <span class="pill-count" id="collectionsCount" hidden></span>
+      </div>
+      <div class="chip-grid" id="collectionsList"></div>
+      <p class="note" id="collectionsEmpty" hidden>No saved collections yet. Name one in <b>Sort picks into</b> above or from Pinpick's bar.</p>
+      <div id="syncedFoldersWrap" hidden>
+        <div class="synced-divider"></div>
+        <p class="synced-label" id="syncedFoldersHead"></p>
+        <div class="chip-grid" id="syncedFoldersList"></div>
+      </div>
+      <div class="tip-box" id="syncedFoldersTip" hidden>
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5a2 2 0 0 1 2-2h3.2l1.6 1.8H15a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7.8Z"/></svg>
+        <div>Already have category folders inside <code>Downloads/Pinterest Pins</code>? Click <b>Choose a folder…</b> above and pick that folder once — Pinpick will automatically list all your existing folders under <b>Or collect into</b> while keeping <b>Show in Finder</b> working.</div>
+      </div>
+    </div>
+
+    <div class="card" id="sitesCard">
+      <h2>Sites</h2>
+      <div class="site-list">
+        <label class="site-row static">
+          <div class="site-ico pin" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="currentColor"><path d="M10.1 2.2C5.6 2.2 3.3 5.2 3.3 8.5c0 1.6.9 3.6 2.2 4.2.2.1.4 0 .4-.2l.4-1.5c0-.1 0-.3-.1-.4-.4-.5-.7-1.4-.7-2.2 0-2.1 1.6-4.1 4.2-4.1 2.3 0 3.8 1.5 3.8 3.6 0 2.5-1.2 4.2-2.8 4.2-.9 0-1.6-.7-1.4-1.6.3-1.1.8-2.3.8-3.1 0-.7-.4-1.3-1.2-1.3-.9 0-1.7 1-1.7 2.3 0 .8.3 1.4.3 1.4l-1.1 4.8c-.3 1.3-.1 3 0 3.1 0 .1.1.1.2 0 .1-.1 1.3-1.7 1.7-3.2l.6-2.4c.3.6 1.2 1.1 2.2 1.1 2.9 0 4.9-2.6 4.9-6.1 0-3.2-2.7-5.7-6.1-5.7Z"/></svg>
+          </div>
+          <div class="site-copy">
+            <div class="site-title">Pinterest <span class="site-badge">Always on</span></div>
+            <span class="site-desc">Pick pins, videos and carousels on pinterest.com and save to boards.</span>
+          </div>
+          <input type="checkbox" class="toggle" checked disabled aria-label="Pinterest always on">
+        </label>
+
+        <label class="site-row">
+          <div class="site-ico x" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="currentColor"><path d="M14.7 3.2h2.4l-5.2 6 6.1 7.6h-4.8l-3.7-4.9-4.3 4.9H2.8l5.6-6.4L2.5 3.2h4.9l3.4 4.5 3.9-4.5Zm-.8 12.2h1.3L6.6 4.5H5.2l8.7 10.9Z"/></svg>
+          </div>
+          <div class="site-copy">
+            <div class="site-title">X</div>
+            <span class="site-desc">Pick photos, videos and GIFs from posts on x.com. Your browser asks you to allow it.</span>
+          </div>
+          <input type="checkbox" class="toggle" id="siteX">
+        </label>
+
+        <label class="site-row">
+          <div class="site-ico ig" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="14" height="14" rx="4"/><circle cx="10" cy="10" r="3.2"/><circle cx="14.2" cy="5.8" r="0.9" fill="currentColor" stroke="none"/></svg>
+          </div>
+          <div class="site-copy">
+            <div class="site-title">Instagram</div>
+            <span class="site-desc">Pick posts and reels on instagram.com, and keep a link to the sound each reel uses. Your browser asks you to allow it.</span>
+          </div>
+          <input type="checkbox" class="toggle" id="siteInstagram">
+        </label>
+
+        <label class="site-row">
+          <div class="site-ico yt" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="4.5" width="15" height="11" rx="3"/><path d="M8.5 7.8 12.8 10l-4.3 2.2V7.8Z" fill="currentColor" stroke="none"/></svg>
+          </div>
+          <div class="site-copy">
+            <div class="site-title">YouTube</div>
+            <span class="site-desc">Pick videos on youtube.com and save them as MP4 (up to 4K where available) or MP3. Your browser asks you to allow it.</span>
+          </div>
+          <input type="checkbox" class="toggle" id="siteYouTube">
+        </label>
+      </div>
+      <p class="note" id="siteNote" hidden></p>
+      <p class="note">On X, Instagram and YouTube, Pinpick reads the posts and videos already loaded in your tab. If Instagram only loaded a cover, it reads that post's public page without your login. On YouTube it asks YouTube's player service for the video's public formats from an open YouTube tab without your login (<code>credentials: 'omit'</code>), and closes any quiet tab it had to open for that. It never likes, shares, follows or posts, and it never sees your password.</p>
+      <p class="note"><a href="sounds.html">See your saved sounds →</a></p>
+    </div>
+
+    <div class="card" id="nameCard">
+      <h2>Folder name</h2>
+      <div class="row">
+        <input type="text" id="root" aria-label="Folder name" spellcheck="false" autocomplete="off" placeholder="Pinterest Pins">
+        <button id="reset">Reset</button>
+      </div>
+      <p class="note">Use <code>/</code> for a folder inside a folder, like <code>Design/Pinterest</code>. Collections go here too, from every site.</p>
+    </div>
+
+    <div class="card" id="nameCardX" hidden>
+      <h2>Folder name for X</h2>
+      <div class="row">
+        <input type="text" id="rootX" aria-label="Folder name for X" spellcheck="false" autocomplete="off" placeholder="X Posts">
+        <button id="resetX">Reset</button>
+      </div>
+      <p class="note" id="noteX"></p>
+    </div>
+
+    <div class="card" id="nameCardInstagram" hidden>
+      <h2>Folder name for Instagram</h2>
+      <div class="row">
+        <input type="text" id="rootInstagram" aria-label="Folder name for Instagram" spellcheck="false" autocomplete="off" placeholder="Instagram">
+        <button id="resetInstagram">Reset</button>
+      </div>
+      <p class="note" id="noteInstagram"></p>
+      <div class="choices" style="margin-top:12px">
+        <label class="choice toggle-row"><div><b>Save each video's sound as its own file</b><span>An <code>.m4a</code> next to the video, with the same name and the same length as the video.</span></div><input type="checkbox" class="toggle" id="soundFiles"></label>
+      </div>
+    </div>
+
+    <div class="card" id="nameCardYouTube" hidden>
+      <h2>Folder name for YouTube</h2>
+      <div class="row">
+        <input type="text" id="rootYouTube" aria-label="Folder name for YouTube" spellcheck="false" autocomplete="off" placeholder="YouTube">
+        <button id="resetYouTube">Reset</button>
+      </div>
+      <p class="note" id="noteYouTube"></p>
+      <h2 style="margin-top:18px">Save YouTube videos as</h2>
+      <div class="choices">
+        <label class="choice"><input type="radio" name="ytFormat" value="mp4"><div><b>MP4 video</b><span>Picture and sound together, in the best quality YouTube has (up to 4K where available).</span></div></label>
+        <label class="choice"><input type="radio" name="ytFormat" value="mp3"><div><b>MP3 audio</b><span>Just the sound, converted to MP3 in your browser on this Mac.</span></div></label>
+      </div>
+      <div id="ytVideoQualityRow">
+        <h2 style="margin-top:18px">MP4 quality</h2>
+        <div class="chips" role="radiogroup" aria-label="MP4 quality">
+          <label><input type="radio" name="ytVideoQuality" value="max"><span>Max</span></label>
+          <label><input type="radio" name="ytVideoQuality" value="2160"><span>2160p 4K</span></label>
+          <label><input type="radio" name="ytVideoQuality" value="1440"><span>1440p</span></label>
+          <label><input type="radio" name="ytVideoQuality" value="1080"><span>1080p</span></label>
+          <label><input type="radio" name="ytVideoQuality" value="720"><span>720p</span></label>
+          <label><input type="radio" name="ytVideoQuality" value="480"><span>480p</span></label>
+          <label><input type="radio" name="ytVideoQuality" value="360"><span>360p</span></label>
+        </div>
+        <p class="note">Max keeps the sharpest picture YouTube offers. Lower qualities download faster and take less space. A quality higher than a video has gives you the best it has.</p>
+      </div>
+      <div id="ytAudioQualityRow" hidden>
+        <h2 style="margin-top:18px">MP3 quality</h2>
+        <div class="chips" role="radiogroup" aria-label="MP3 quality">
+          <label><input type="radio" name="ytAudioQuality" value="320"><span>320 kbps</span></label>
+          <label><input type="radio" name="ytAudioQuality" value="256"><span>256 kbps</span></label>
+          <label><input type="radio" name="ytAudioQuality" value="192"><span>192 kbps</span></label>
+          <label><input type="radio" name="ytAudioQuality" value="128"><span>128 kbps</span></label>
+        </div>
+        <p class="note">YouTube's sound is converted to MP3 in your browser. 320 kbps keeps the most detail; 128 kbps makes smaller files.</p>
+      </div>
+    </div>
+
+    <div class="card" id="boardsCard">
+      <h2>Pinterest boards</h2>
+      <p class="note" style="margin-top:0">While you select, the board button next to Download can also save your picks to one of your Pinterest boards, the way Pinterest's own Save button does. It's off until you choose a board, and Pinpick remembers your choice for each search.</p>
+      <div class="choices" style="margin-top:12px">
+        <label class="choice toggle-row"><div><b>Make new boards secret</b><span>Boards Pinpick makes for you stay private until you change them on Pinterest.</span></div><input type="checkbox" class="toggle" id="boardSecret"></label>
+        <label class="choice toggle-row"><div><b>Start with the board named after your search</b><span>Searching “ui animation” picks your “ui animation” board, or offers to make it. You'll see it on the button before anything is saved.</span></div><input type="checkbox" class="toggle" id="boardAuto"></label>
+      </div>
+      <p class="note">Pinpick saves through your logged-in Pinterest tab. It never sees your password.</p>
+    </div>
+
+    <div class="card" id="backupCard">
+      <h2>Backup &amp; transfer</h2>
+      <p class="note" style="margin-top:0">Move your sounds, recent saves, collections, folder counters, board choices and settings to another browser or Mac. Browser site permissions (X, Instagram, YouTube) are switched on separately above.</p>
+      <div class="row" style="margin-top:12px">
+        <button class="primary" id="importBackup">Import backup…</button>
+        <button id="exportBackup">Export backup</button>
+        <input type="file" id="importFile" accept=".json,application/json" aria-label="Choose a Pinpick backup file" hidden>
+      </div>
+      <p class="note" id="backupNote" role="status" aria-live="polite" hidden></p>
+    </div>
+
+    <div class="card" id="helpCard">
+      <h2>Saving somewhere other than Downloads</h2>
+      <p class="note" style="margin-top:0">Two ways: <b>Choose a folder</b> above (only Pinpick's picks go there), or change your browser's download location (every download moves, and Pinpick follows it).</p>
+      <details>
+        <summary>How to change the browser's download location</summary>
+        <p><b>Dia and Chrome:</b> Settings → Downloads → Location → Change. <b>Cra:</b> Settings → Download location. <b>Arc:</b> Settings → Downloads. <b>Brave and Edge:</b> Settings → Downloads.</p>
+        <p>This moves new downloads from every site, not just Pinpick's.</p>
+      </details>
+      <details>
+        <summary>What if I move or rename the folder?</summary>
+        <p>Nothing breaks. Pinpick creates the folder again on your next download. Files you already saved stay where you put them. If you rename it, type the new name above so new picks go there too.</p>
+      </details>
+    </div>
+
+    <div class="card" id="diagCard">
+      <h2>Activity log &amp; diagnostics</h2>
+      <p class="note" style="margin-top:0">The last 30 Pinpick events on this browser. Nothing is sent anywhere unless you copy it.</p>
+      <details id="diagDetails">
+        <summary>View recent activity<span class="diag-count" id="diagCount"></span></summary>
+        <div class="diag-bar">
+          <button id="copyDiag">Copy diagnostics</button>
+          <button id="clearLog">Clear log</button>
+          <span class="saved" id="diagStatus" role="status" aria-live="polite"></span>
+        </div>
+        <div class="diag-list" id="diagList"></div>
+      </details>
+    </div>
+  </main>
+</div>
 <script src="names.js"></script>
 <script src="folder.js"></script>
 <script src="options.js"></script>

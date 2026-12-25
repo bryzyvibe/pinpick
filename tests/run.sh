@@ -10,7 +10,7 @@ T=$(cd "$(dirname "$0")" && pwd)
 SRC=${SRC:-$(dirname "$T")}
 CHROME=${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/pinpick-tests.XXXXXX")
-ALL="songs names pinterest menu-a menu-b settings x youtube instagram-grid instagram-reel instagram-car instagram-reels sound-files picks sounds"
+ALL="songs names pinterest menu-a menu-b settings x youtube instagram-grid instagram-reel instagram-car instagram-reels sound-files picks sounds v119"
 
 suite() { # name port
   n=$1; port=$2; D=$OUT/$n; mkdir -p "$D/dl" "$D/prof/Default" "$D/ext"
@@ -19,7 +19,7 @@ suite() { # name port
   file=$n; only=; mute=--mute-audio
   case $n in
     instagram-*) file=instagram; only=${n#instagram-} ;;
-    x) export FAKE="$T/fake-x.html" ;;
+    x | v119) export FAKE="$T/fake-x.html" ;;
     youtube) export FAKE="$T/fake-youtube.html" FAKE_URL='https://*.youtube.com/*' FAKE_PLAYER="$T/fake-youtube-player.json" ;;
     sounds) mute=--hide-scrollbars ;; # a muted browser gives the listener silence
   esac

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.19.1
+
+- **Studio UI redesign across Sounds, Recent saves, and Settings**: unified Obsidian + Luminous Cobalt 2-column app shell with a sticky left sidebar (moving Trending, Needs MP3, dynamic Vibes, Song Finder, Copy links, and Spreadsheet out of the Sounds top bar), clean underline tabs, spacious search, sculpted individual cards with subtle cobalt glow on hover/active playback, and Integration-style Site toggle rows in Settings.
+- **Collections cleanup & live Finder folder sync**: manage and remove stale saved collections right from **Save picks into** (hover `×`) or the new **Collections** card in Settings; taller collection list and a one-click **Sync Finder folders** button if folder read access needs re-allowing after a browser restart.
+
+## 1.19.0
+
+- **Stop & Retry downloads**: an active download now turns **Done** into a red **Stop** button that aborts in-flight fetches, muxing and MP3 encoding cleanly. Any picks that fail or were stopped stay in your tray with a **Retry** button and an error highlight in **Your picks**, instead of being cleared.
+- **Recent saves (Source History)**: new **Recent saves** page (linked from the top nav of Sounds/Settings, the toolbar icon menu, and **Save picks into**) keeping the last 250 downloaded references with thumbnails, folders, filters and direct **Open source** links. **Your picks** also flags items you’ve already saved before.
+- **Sounds library upgrades**: cleaner two-tier toolbar (no awkward button wrapping), live result count with `/` quick search, one-click **Vibe** tag presets (`Cinematic`, `Electronic`, `Minimal`, `Upbeat`, `Ambient`, `Voiceover`, `Hype`, `Lo-fi`) plus dynamic Vibe filter pills, filter-aware **Copy** / **Spreadsheet** export, and a **Paste YouTube URL** drawer to save any YouTube link straight as a tagged MP3.
+- **UI, motion & accessibility craft**: GPU-composited progress sweep (`scaleX`), `prefers-reduced-motion` support across all pages and the toolbar, crisp selection checkmarks, narrow/split-screen viewport safety, unified `Esc` + focus restoration across all 4 toolbar popovers, larger remove hit targets, inline folder error notices in Settings (replacing browser `alert()` dialogs), and a collapsible **Activity log & diagnostics** card in Settings.
+- **4K memory safety**: offscreen muxing releases source buffers immediately and guards against >550 MB 4K streams before browser memory limits are hit.
+
 ## 1.18.5
 
 - Added **Backup & transfer** in Settings: export and import your sounds, collections, folder counters, Pinterest board choices and settings as JSON when switching browsers or Macs (merges cleanly without overwriting existing items).

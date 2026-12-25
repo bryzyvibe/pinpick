@@ -1,20 +1,27 @@
-// The Sounds page: every sound used by the Instagram posts Pinpick has saved.
+// The Sounds page: every sound used by the Instagram reels and YouTube songs Pinpick has saved.
 const $ = (id) => document.getElementById(id);
 let sounds = [];
 let onlyHot = false;
 let onlyNeedsMp3 = false;
 let srcFilter = 'all'; // 'all' | 'instagram' | 'youtube'
+let vibeFilter = ''; // lowercase vibe tag, or '' for all vibes
 let sortMode = localStorage.pinpickSoundSort || 'newest'; // newest | oldest | folder | source | title
 
 const el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text != null ? { textContent: text } : {});
 const APPLE = { origins: ['https://itunes.apple.com/*'] };
 const YOUTUBE = { origins: ['https://*.youtube.com/*', 'https://*.googlevideo.com/*', 'https://i.ytimg.com/*'] };
+const VIBE_PRESETS = ['Cinematic', 'Electronic', 'Minimal', 'Upbeat', 'Ambient', 'Voiceover', 'Hype', 'Lo-fi'];
+const THUMB_FALLBACK = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 42"><rect width="72" height="42" fill="none"/><path d="M32 14v14l11-7z" fill="#8e8e93" opacity=".6"/></svg>');
 let finder = false; // Song Finder is on
 let ytOn = false; // YouTube permission is on
 let collection = ''; // active collection name, if layout === 'collection'
+let pasteOpen = false;
+let pasteBusy = false;
+let pasteDest = 'songs'; // 'songs' | 'last' | 'custom'
 const clock = (ms) => `${Math.floor(Math.round(ms / 1000) / 60)}:${String(Math.round(ms / 1000) % 60).padStart(2, '0')}`;
 // The song in a sound: Instagram's own label, or the name you gave it. Null for a voice or an unnamed sound.
 const songIn = (s) => s.named || (s.kind === 'song' && s.title ? { title: s.title, artist: s.artist } : null);
+const vibeTagsOf = (s) => String(s.vibe || '').split(',').map((t) => t.trim()).filter(Boolean);
 
 // Change one sound in the list, whatever else has changed meanwhile.
 async function change(id, patch) {
@@ -32,7 +39,7 @@ let vibing = null; // { id, text, fresh }: the row whose vibe/use-case note is b
 let ytPicker = null; // { id, query, status, results, error, savingId, where }: inline YouTube MP3 drawer
 let batch = null; // { stop, done, total, saved }: batch "Get missing MP3s" state
 const reelOf = new Map(); // sound id -> the address of a reel that uses it
-const reelsOf = (s) => s.from.map((f) => f.link).filter((link) => /\/p\//.test(link));
+const reelsOf = (s) => (s.from || []).map((f) => f.link).filter((link) => /\/p\//.test(link));
 
 function stop() {
   waiting = '';
@@ -69,10 +76,11 @@ async function playReel(s) {
   if (waiting !== s.id) return null; // stopped, or another one was started
   waiting = '';
   const song = songIn(s);
+  const firstFrom = s.from && s.from[0];
   try {
     if (!url) throw new Error('no video');
     reelOf.set(s.id, url);
-    await start({ id: s.id, title: song ? song.title : s.title || 'Original audio', note: `${s.from[0].handle ? `@${s.from[0].handle}'s reel` : 'The reel'}, on repeat` }, url, true);
+    await start({ id: s.id, title: song ? song.title : s.title || 'Original audio', note: `${firstFrom && firstFrom.handle ? `@${firstFrom.handle}'s reel` : 'The reel'}, on repeat` }, url, true);
     return true;
   } catch (_) {
     if (!heard || heard.id !== s.id) return null;
@@ -94,9 +102,20 @@ function paintPlayer() {
       b.innerHTML = icon(now ? PAUSE : PLAY);
       b.classList.toggle('on', now);
       b.classList.toggle('wait', waiting === id);
-      b.title = now ? 'Pause' : 'Play the reel';
+      const idleLabel = id.startsWith('yt-') ? 'Play preview' : 'Play the reel';
+      b.title = now ? 'Pause' : idleLabel;
       b.setAttribute('aria-label', b.title);
     } else b.textContent = b.dataset.words.split('|')[now ? 1 : 0];
+  });
+  document.querySelectorAll('#list > li[data-sound-id]').forEach((li) => {
+    const id = li.dataset.soundId;
+    const active =
+      !!heard &&
+      !player.paused &&
+      (heard.id === id ||
+        heard.id === `${id}-preview` ||
+        (!!ytPicker && ytPicker.id === id && heard.id.startsWith('yt-')));
+    li.classList.toggle('is-playing', active);
   });
   const say = document.querySelector('.say');
   if (say && naming) {
@@ -136,10 +155,21 @@ $('pVolume').addEventListener('input', () => (localStorage.volume = player.volum
 // Going to another tab pauses it. Shazam's own window opens over this one, so it can still listen.
 document.addEventListener('visibilitychange', () => document.hidden && player.pause());
 document.addEventListener('keydown', (e) => {
+  if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    const t = document.activeElement;
+    const typingField = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    if (!typingField && !$('subtools').hidden && !$('searchWrap').hidden) {
+      e.preventDefault();
+      $('find').focus();
+      $('find').select();
+    }
+    return;
+  }
   if (e.key !== 'Escape') return;
   if (naming) stopNaming();
   else if (vibing) closeVibe();
   else if (ytPicker) closeYtPicker();
+  else if (pasteOpen) closePasteDrawer();
   else stop();
 });
 
@@ -148,6 +178,7 @@ const sourceOf = (s) => (s.source === 'youtube' ? 'youtube' : 'instagram');
 const sourceLabel = (s) => (sourceOf(s) === 'youtube' ? 'YouTube' : 'Instagram');
 const folderOf = (s) => (s.savedMp3 && s.savedMp3.folder) || (s.from && s.from[0] && s.from[0].folder) || 'Unsorted';
 const displayTitle = (s) => ((songIn(s) || s).title || 'Original audio').toLowerCase();
+const isFiltered = () => !!($('find').value.trim() || onlyHot || onlyNeedsMp3 || srcFilter !== 'all' || vibeFilter);
 
 function shown() {
   const q = $('find').value.trim().toLowerCase();
@@ -155,6 +186,7 @@ function shown() {
     if (onlyHot && !s.trending) return false;
     if (srcFilter !== 'all' && sourceOf(s) !== srcFilter) return false;
     if (onlyNeedsMp3 && (!songIn(s) || (s.savedMp3 && s.savedMp3.file))) return false;
+    if (vibeFilter && !vibeTagsOf(s).some((t) => t.toLowerCase() === vibeFilter)) return false;
     if (!q) return true;
     const hay = [
       s.title,
@@ -175,16 +207,22 @@ function shown() {
 }
 
 async function copy(button, text) {
-  const was = button.textContent;
+  const target = button.querySelector('.tool-label') || button;
+  const was = target.textContent;
+  button.dataset.copying = '1';
   let said = 'Copied';
   try {
     await navigator.clipboard.writeText(text);
   } catch (_) {
     said = "Couldn't copy";
   }
-  button.textContent = said;
-  setTimeout(() => (button.textContent = was), 1400);
+  target.textContent = said;
+  setTimeout(() => {
+    delete button.dataset.copying;
+    target.textContent = button.id === 'copyAll' ? copyAllLabel(shown().length) : was;
+  }, 1400);
 }
+const copyAllLabel = (count) => (isFiltered() ? `Copy ${count} link${count === 1 ? '' : 's'}` : 'Copy all links');
 
 // A YouTube search for the song, ready to open. The song's own page isn't known, so you pick the right result.
 const youtube = (song) => `https://www.youtube.com/results?search_query=${encodeURIComponent([song.title, song.artist].filter(Boolean).join(' ').replace(/[´`‘’]/g, "'"))}`;
@@ -311,6 +349,7 @@ async function saveVibe(s, text) {
 }
 function vibePanel(s) {
   const form = el('form', 'vibebox');
+  const line = el('div', 'line');
   const input = Object.assign(el('input'), {
     value: vibing.text,
     placeholder: 'Vibe or use case (e.g. electronic digital vibe, launch reel)',
@@ -318,19 +357,121 @@ function vibePanel(s) {
     spellcheck: false,
   });
   input.setAttribute('aria-label', 'Vibe or mood note');
-  input.oninput = () => {
-    if (vibing && vibing.id === s.id) vibing.text = input.value;
-    save.textContent = input.value.trim() ? 'Save vibe' : s.vibe ? 'Clear vibe' : 'Done';
-  };
-  const save = Object.assign(el('button', 'btn primary', vibing.text.trim() ? 'Save vibe' : s.vibe ? 'Clear vibe' : 'Done'), { type: 'submit' });
+  const saveWords = () => (input.value.trim() ? 'Save vibe' : s.vibe ? 'Clear vibe' : 'Done');
+  const save = Object.assign(el('button', 'btn primary', saveWords()), { type: 'submit' });
   const cancel = Object.assign(el('button', '', 'Cancel'), { type: 'button', title: 'Close (Esc)' });
   cancel.onclick = closeVibe;
+  line.append(input, save, cancel);
+
+  const presets = el('div', 'vibe-presets');
+  const chips = [];
+  const syncChips = () => {
+    const active = new Set(input.value.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean));
+    for (const chip of chips) chip.setAttribute('aria-pressed', String(active.has(chip.dataset.preset.toLowerCase())));
+  };
+  for (const label of VIBE_PRESETS) {
+    const chip = el('button', 'vibe-chip', label);
+    chip.type = 'button';
+    chip.dataset.preset = label;
+    chip.onclick = () => {
+      const parts = input.value.split(',').map((t) => t.trim()).filter(Boolean);
+      const idx = parts.findIndex((t) => t.toLowerCase() === label.toLowerCase());
+      if (idx >= 0) parts.splice(idx, 1);
+      else parts.push(label);
+      input.value = parts.join(', ');
+      if (vibing && vibing.id === s.id) vibing.text = input.value;
+      save.textContent = saveWords();
+      syncChips();
+      input.focus();
+    };
+    chips.push(chip);
+    presets.append(chip);
+  }
+  syncChips();
+
+  input.oninput = () => {
+    if (vibing && vibing.id === s.id) vibing.text = input.value;
+    save.textContent = saveWords();
+    syncChips();
+  };
   form.onsubmit = (e) => {
     e.preventDefault();
     saveVibe(s, input.value);
   };
-  form.append(input, save, cancel);
+  form.append(line, presets);
   return form;
+}
+
+// ---- Paste YouTube URL quick-grab drawer ----
+function lastUsedFolder() {
+  const stored = String(localStorage.pinpickLastYtFolder || '').trim();
+  if (stored && stored.toLowerCase() !== 'youtube / songs') return stored;
+  if (collection) return collection;
+  const recent = sounds.map(folderOf).find((f) => f && f !== 'Unsorted' && f.toLowerCase() !== 'youtube / songs' && f.toLowerCase() !== 'songs');
+  return recent || '';
+}
+
+function paintPasteDest() {
+  const last = lastUsedFolder();
+  const lastBtn = $('pasteLastBtn');
+  lastBtn.hidden = !last;
+  if (last) lastBtn.textContent = last;
+  if (pasteDest === 'last' && !last) pasteDest = 'songs';
+  $('pasteFolderSeg').querySelectorAll('button[data-dest]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.dest === pasteDest));
+  });
+  $('pasteFolderInput').hidden = pasteDest !== 'custom';
+}
+
+function setPasteStatus(text, tone = '') {
+  const st = $('pasteStatus');
+  st.textContent = text;
+  st.className = `paste-status${tone ? ` ${tone}` : ''}`;
+  st.hidden = !text;
+}
+
+function openPasteDrawer() {
+  pasteOpen = true;
+  $('pasteDrawer').hidden = false;
+  $('pasteYt').setAttribute('aria-expanded', 'true');
+  paintPasteDest();
+  $('pasteUrl').focus();
+}
+
+function closePasteDrawer() {
+  pasteOpen = false;
+  $('pasteDrawer').hidden = true;
+  $('pasteYt').setAttribute('aria-expanded', 'false');
+}
+
+async function submitPasteUrl(e) {
+  e.preventDefault();
+  if (pasteBusy) return;
+  const url = $('pasteUrl').value.trim();
+  if (!url) {
+    setPasteStatus('Paste a YouTube link first.', 'err');
+    $('pasteUrl').focus();
+    return;
+  }
+  const folder = pasteDest === 'last' ? lastUsedFolder() : pasteDest === 'custom' ? $('pasteFolderInput').value.trim() : '';
+  pasteBusy = true;
+  $('pasteSave').disabled = true;
+  $('pasteSave').textContent = 'Saving…';
+  setPasteStatus('Downloading and tagging MP3…');
+  const res = await chrome.runtime
+    .sendMessage({ type: 'pinpick:yt-url-mp3', url, folder })
+    .catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
+  pasteBusy = false;
+  $('pasteSave').disabled = false;
+  $('pasteSave').textContent = 'Save MP3';
+  if (!res || !res.ok) {
+    setPasteStatus((res && res.error) || 'Could not save that YouTube link as MP3.', 'err');
+    return;
+  }
+  if (folder) localStorage.pinpickLastYtFolder = folder;
+  $('pasteUrl').value = '';
+  setPasteStatus(`Saved ${res.title || res.file || 'MP3'} ✓`, 'ok');
+  await load();
 }
 
 // ---- Inline YouTube full-song MP3 picker & batch saver ----
@@ -479,12 +620,29 @@ function ytPanel(s) {
   const list = el('div', 'ytlist');
   for (const r of ytPicker.results) {
     const rowEl = el('div', 'ytrow');
-    const img = Object.assign(el('img'), { src: r.thumb || `https://i.ytimg.com/vi/${r.id}/mqdefault.jpg`, alt: '' });
+    const hqUrl = `https://i.ytimg.com/vi/${r.id}/hqdefault.jpg`;
+    const img = Object.assign(el('img'), {
+      src: r.thumb || `https://i.ytimg.com/vi/${r.id}/mqdefault.jpg`,
+      alt: '',
+      loading: 'lazy',
+    });
+    img.onerror = () => {
+      if (!img.dataset.fallback && img.src !== hqUrl) {
+        img.dataset.fallback = '1';
+        img.src = hqUrl;
+        return;
+      }
+      img.onerror = null;
+      img.src = THUMB_FALLBACK;
+    };
     const meta = el('div', 'meta');
     meta.append(el('div', 'yt-title', r.title), el('div', 'yt-by', r.channel));
     const play = el('button', 'round');
     play.type = 'button';
     play.dataset.play = `yt-${r.id}`;
+    play.title = 'Play preview';
+    play.setAttribute('aria-label', 'Play preview');
+    play.innerHTML = icon(PLAY);
     play.onclick = () => previewYtMatch(r);
     const save = el('button', 'btn primary', ytPicker.savingId === r.id ? 'Saving…' : 'Save MP3');
     save.type = 'button';
@@ -506,17 +664,18 @@ function unsavedSongs() {
 function paintBatch() {
   const b = $('batchMp3');
   if (!b) return;
+  const label = b.querySelector('.btn-label') || b;
   if (batch) {
     b.hidden = false;
     b.classList.add('batch-stop');
-    b.textContent = `Stop (${batch.done}/${batch.total})`;
+    label.textContent = `Stop (${batch.done}/${batch.total})`;
     b.title = 'Stop downloading full songs';
     return;
   }
   b.classList.remove('batch-stop');
   const todo = unsavedSongs();
   b.hidden = !ytOn || !todo.length;
-  b.textContent = `Get ${todo.length} MP3${todo.length === 1 ? '' : 's'}`;
+  label.textContent = `Get ${todo.length} MP3${todo.length === 1 ? '' : 's'}`;
   b.title = 'Find the top YouTube match for each unsaved song and save it as MP3';
 }
 
@@ -577,6 +736,7 @@ async function findSongs() {
 async function paintFinder() {
   finder = await chrome.permissions.contains(APPLE).catch(() => false);
   $('finder').setAttribute('aria-pressed', String(finder));
+  if ($('finderState')) $('finderState').textContent = finder ? 'On' : 'Off';
   $('finderNote').textContent = finder
     ? "Song Finder is on: Pinpick looks up each song's title and artist in Apple's catalog."
     : "Turn on Song Finder to get each song's length, a preview and a link to buy it. Pinpick sends song titles and artists to Apple's song search.";
@@ -617,7 +777,10 @@ function row(s) {
     title.append(vb);
   }
   what.append(title, el('div', 'by', (s.named ? [s.named.artist, `in @${s.artist}'s original audio`] : [s.kind === 'original' && s.artist ? `@${s.artist}` : s.artist, s.kind === 'original' ? 'original audio' : '', s.noSong ? 'no song found' : '']).filter(Boolean).join(' · ')));
-  const [last] = s.from;
+  const [last] = s.from || [];
+  const vibeBtn = el('button', 'vibe-add', s.vibe ? 'Edit vibe' : '+ Vibe');
+  vibeBtn.type = 'button';
+  vibeBtn.onclick = () => (vibing && vibing.id === s.id ? closeVibe() : openVibe(s));
   if (last) {
     const whole = last.link === s.url; // saved from the sound's own page
     const from = el('div', 'from used');
@@ -625,10 +788,11 @@ function row(s) {
     from.append(el('span', '', sourceOf(s) === 'youtube' ? 'Saved as ' : whole ? 'Saved in full as ' : 'Used in '));
     from.append(Object.assign(el('a', '', last.file), { href: last.link, target: '_blank', rel: 'noreferrer', title: sourceOf(s) === 'youtube' ? 'Open on YouTube' : whole ? 'Open the sound on Instagram' : 'Open the post on Instagram' }));
     from.append(el('span', '', `${s.from.length > 1 ? ` and ${s.from.length - 1} more` : ''}${inDir} · ${day(s.savedAt)} · `));
-    const vibeBtn = el('button', 'vibe-add', s.vibe ? 'Edit vibe' : '+ Vibe');
-    vibeBtn.type = 'button';
-    vibeBtn.onclick = () => (vibing && vibing.id === s.id ? closeVibe() : openVibe(s));
     from.append(vibeBtn);
+    what.append(from);
+  } else {
+    const from = el('div', 'from used');
+    from.append(el('span', '', `Saved ${day(s.savedAt || Date.now())} · `), vibeBtn);
     what.append(from);
   }
   const acts = el('div', 'acts');
@@ -642,7 +806,7 @@ function row(s) {
     const { pinpickSounds = [] } = await chrome.storage.local.get('pinpickSounds');
     await chrome.storage.local.set({ pinpickSounds: pinpickSounds.filter((x) => x.id !== s.id) });
   };
-  if (s.kind === 'original' && s.from.some((f) => /\/p\//.test(f.link))) {
+  if (s.kind === 'original' && (s.from || []).some((f) => /\/p\//.test(f.link))) {
     const name = Object.assign(el('button', '', s.named ? 'Rename' : s.noSong ? 'Try again' : 'Name it'), { title: 'Play it for Shazam, and note which song it is' });
     name.setAttribute('aria-expanded', String(!!naming && naming.id === s.id));
     name.onclick = () => (naming && naming.id === s.id ? stopNaming() : startNaming(s));
@@ -650,7 +814,7 @@ function row(s) {
   }
   if (song) {
     if (ytOn) {
-      const get = el('button', s.savedMp3 ? '' : 'btn primary', s.savedMp3 ? 'Get another MP3' : 'Get MP3');
+      const get = el('button', s.savedMp3 ? '' : 'btn primary', s.savedMp3 ? 'Another MP3' : 'Get MP3');
       get.title = 'Find this full song on YouTube and save as MP3';
       get.setAttribute('aria-expanded', String(!!ytPicker && ytPicker.id === s.id));
       get.onclick = () => (ytPicker && ytPicker.id === s.id ? closeYtPicker() : openYtPicker(s));
@@ -668,7 +832,11 @@ function row(s) {
   acts.append(copyBtn, Object.assign(el('a', 'btn' + (song && ytOn && !s.savedMp3 ? '' : ' primary'), 'Open'), { href: s.url, target: '_blank', rel: 'noreferrer' }), remove);
   if (reelsOf(s).length) {
     const b = el('button', 'round');
+    b.type = 'button';
     b.dataset.play = s.id;
+    b.title = 'Play the reel';
+    b.setAttribute('aria-label', 'Play the reel');
+    b.innerHTML = icon(PLAY);
     b.onclick = () => togglePlay(s);
     li.append(b);
   }
@@ -693,21 +861,86 @@ function groupedNodes(now) {
   const nodes = [];
   for (const [label, items] of groups) {
     const head = el('li', 'sec-head');
+    head.setAttribute('role', 'presentation');
     head.append(el('span', '', label), el('span', '', `${items.length} sound${items.length === 1 ? '' : 's'}`));
     nodes.push(head, ...items.map(row));
   }
   return nodes;
 }
 
+function paintVibeFilters() {
+  const bar = $('vibeFilters');
+  const sec = $('vibesSection');
+  const counts = new Map(); // lower -> { label, n }
+  let taggedSounds = 0;
+  for (const s of sounds) {
+    const tags = vibeTagsOf(s);
+    if (tags.length) taggedSounds++;
+    for (const tag of tags) {
+      const key = tag.toLowerCase();
+      const cur = counts.get(key);
+      if (cur) cur.n++;
+      else counts.set(key, { label: tag, n: 1 });
+    }
+  }
+  if (vibeFilter && !counts.has(vibeFilter)) vibeFilter = '';
+  bar.hidden = !counts.size;
+  if (sec) sec.hidden = !counts.size;
+  if (!counts.size) return;
+  const chips = [];
+  const allBtn = el('button', '', 'All vibes');
+  allBtn.type = 'button';
+  allBtn.dataset.vibe = '';
+  allBtn.dataset.count = String(taggedSounds);
+  allBtn.setAttribute('aria-pressed', String(!vibeFilter));
+  chips.push(allBtn);
+  const sorted = [...counts.entries()].sort((a, b) => b[1].n - a[1].n || a[1].label.localeCompare(b[1].label));
+  for (const [key, info] of sorted) {
+    const b = el('button', '', info.label);
+    b.type = 'button';
+    b.dataset.vibe = key;
+    b.dataset.count = String(info.n);
+    b.setAttribute('aria-pressed', String(vibeFilter === key));
+    chips.push(b);
+  }
+  bar.replaceChildren(...chips);
+}
+
 function paint() {
+  paintVibeFilters();
   const now = shown();
-  $('tools').hidden = $('finderNote').hidden = !sounds.length;
-  const hasYt = ytOn || sounds.some((s) => sourceOf(s) === 'youtube');
-  $('subtools').hidden = !sounds.length || !hasYt;
+  const hasSounds = sounds.length > 0;
+  $('searchWrap').hidden = !hasSounds;
+  $('copyAll').hidden = !hasSounds;
+  $('csv').hidden = !hasSounds;
+  $('pasteYt').hidden = !ytOn;
+  if (!ytOn && pasteOpen) closePasteDrawer();
+  if (pasteOpen) paintPasteDest();
+  $('finderNote').hidden = !hasSounds;
+  $('subtools').hidden = !hasSounds;
+  if ($('viewsSection')) $('viewsSection').hidden = !hasSounds;
+  const hotTotal = sounds.filter((s) => s.trending).length;
+  if ($('hotCount')) {
+    $('hotCount').textContent = hotTotal ? String(hotTotal) : '';
+    $('hotCount').hidden = !hotTotal;
+  }
+  const needsTotal = sounds.filter((s) => songIn(s) && !(s.savedMp3 && s.savedMp3.file)).length;
+  if ($('needsMp3Count')) {
+    $('needsMp3Count').textContent = needsTotal ? String(needsTotal) : '';
+    $('needsMp3Count').hidden = !needsTotal;
+  }
   $('needsMp3').hidden = !ytOn;
   $('needsMp3').setAttribute('aria-pressed', String(onlyNeedsMp3));
   $('sort').value = sortMode;
   $('srcSeg').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.src === srcFilter)));
+  $('countLabel').textContent = isFiltered() ? `${now.length} of ${sounds.length}` : `${sounds.length} sound${sounds.length === 1 ? '' : 's'}`;
+  if (!$('copyAll').dataset.copying) {
+    const copyLabel = $('copyAll').querySelector('.tool-label') || $('copyAll');
+    copyLabel.textContent = copyAllLabel(now.length);
+  }
+  $('copyAll').disabled = !now.length;
+  $('csv').disabled = !now.length;
+  $('csv').title = isFiltered() ? 'Save the filtered list as a spreadsheet' : 'Save the list as a spreadsheet';
   $('list').hidden = !now.length;
   const activeEl = document.activeElement;
   const typingNaming = activeEl && activeEl.closest('.naming') && activeEl.selectionStart;
@@ -743,7 +976,7 @@ function paint() {
     $('finderNote').textContent = base + tracker;
   }
   $('empty').hidden = !!now.length;
-  $('empty').textContent = sounds.length ? 'No sounds match.' : 'Nothing here yet. Save a reel from Instagram, and the sound it uses shows up here with a link.';
+  $('empty').textContent = sounds.length ? 'No sounds match.' : 'Nothing here yet. Save a reel from Instagram or a YouTube song, and the audio shows up here with a link.';
 }
 
 async function refreshYouTubeState() {
@@ -773,6 +1006,16 @@ async function load() {
   openHashSong();
   findSongs();
 }
+$('pasteYt').addEventListener('click', () => (pasteOpen ? closePasteDrawer() : openPasteDrawer()));
+$('pasteClose').addEventListener('click', closePasteDrawer);
+$('pasteDrawer').addEventListener('submit', submitPasteUrl);
+$('pasteFolderSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-dest]');
+  if (!b) return;
+  pasteDest = b.dataset.dest;
+  paintPasteDest();
+  if (pasteDest === 'custom') $('pasteFolderInput').focus();
+});
 $('batchMp3').addEventListener('click', runBatchMp3);
 $('sort').addEventListener('change', () => {
   sortMode = $('sort').value;
@@ -783,6 +1026,13 @@ $('srcSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-src]');
   if (!b) return;
   srcFilter = b.dataset.src;
+  paint();
+});
+$('vibeFilters').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-vibe]');
+  if (!b) return;
+  const next = b.dataset.vibe;
+  vibeFilter = next && vibeFilter === next ? '' : next;
   paint();
 });
 $('needsMp3').addEventListener('click', () => {
@@ -803,11 +1053,18 @@ $('hot').addEventListener('click', () => {
   $('hot').setAttribute('aria-pressed', String(onlyHot));
   paint();
 });
-$('copyAll').addEventListener('click', () => copy($('copyAll'), shown().map((s) => `${[(songIn(s) || s).title, (songIn(s) || s).artist].filter(Boolean).join(' – ')}\n${s.url}`).join('\n\n')));
+$('copyAll').addEventListener('click', () => {
+  const list = shown();
+  if (!list.length) return;
+  copy($('copyAll'), list.map((s) => `${[(songIn(s) || s).title, (songIn(s) || s).artist].filter(Boolean).join(' – ')}\n${s.url}`).join('\n\n'));
+});
 $('csv').addEventListener('click', () => {
+  const list = shown();
+  if (!list.length) return;
   // A leading = + - or @ would run as a formula in a spreadsheet.
   const cell = (v) => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
-  const lines = [['Sound', 'Artist', 'Vibe', 'Source', 'Folder', 'Full length', 'Trending', 'YouTube search', 'Audio link', 'File', 'Post', 'Saved'], ...shown().flatMap((s) => s.from.map((f) => [(songIn(s) || s).title, (songIn(s) || s).artist, s.vibe || '', sourceLabel(s), f.folder || folderOf(s), s.match && s.match.ms ? clock(s.match.ms) : '', s.trending ? 'yes' : '', songIn(s) ? youtube(songIn(s)) : '', s.url, f.file, f.link, new Date(f.at).toISOString().slice(0, 10)]))];
+  const entriesOf = (s) => (s.from && s.from.length ? s.from : [{ file: (s.savedMp3 && s.savedMp3.file) || '', link: s.url || '', folder: folderOf(s), at: s.savedAt || Date.now() }]);
+  const lines = [['Sound', 'Artist', 'Vibe', 'Source', 'Folder', 'Full length', 'Trending', 'YouTube search', 'Audio link', 'File', 'Post', 'Saved'], ...list.flatMap((s) => entriesOf(s).map((f) => [(songIn(s) || s).title, (songIn(s) || s).artist, s.vibe || '', sourceLabel(s), f.folder || folderOf(s), s.match && s.match.ms ? clock(s.match.ms) : '', s.trending ? 'yes' : '', songIn(s) ? youtube(songIn(s)) : '', s.url, f.file, f.link, new Date(f.at).toISOString().slice(0, 10)]))];
   const a = Object.assign(document.createElement('a'), { download: 'Instagram sounds.csv', href: URL.createObjectURL(new Blob(['\ufeff' + lines.map((l) => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv' })) });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);

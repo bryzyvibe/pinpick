@@ -1,6 +1,23 @@
 // Pinpick offscreen helper: the service worker can't make blob: URLs or write to a folder the
 // user chose, so merging video + audio into one MP4, and saving into the chosen folder, happen here.
 
+const activeControllers = new Set();
+function abortError() {
+  const err = new Error('Cancelled');
+  err.name = 'AbortError';
+  return err;
+}
+function checkAborted(signal) {
+  if (signal && signal.aborted) throw abortError();
+}
+function runWithController(fn) {
+  const ctrl = new AbortController();
+  activeControllers.add(ctrl);
+  return Promise.resolve()
+    .then(() => fn(ctrl.signal))
+    .finally(() => activeControllers.delete(ctrl));
+}
+
 // Tell the service worker how much of a pick has arrived. A merged video is two files, counted together.
 function meter(job) {
   const files = [];
@@ -19,8 +36,12 @@ function meter(job) {
 }
 
 const GOOGLEVIDEO = /^https:\/\/[^/]+\.googlevideo\.com\//;
+const MAX_MERGE_BYTES = 550 * 1024 * 1024;
+const clenOf = (url) => Number((String(url || '').match(/[?&]clen=(\d+)/) || [])[1]) || 0;
 
 async function fetchStream(url, onBytes, opts = {}) {
+  const { signal } = opts;
+  checkAborted(signal);
   const res = await fetch(url, { cache: 'no-store', ...opts });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   const size = Number(res.headers.get('content-length')) || 0;
@@ -28,6 +49,7 @@ async function fetchStream(url, onBytes, opts = {}) {
   const chunks = [];
   let got = 0;
   for (;;) {
+    checkAborted(signal);
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value);
@@ -39,18 +61,21 @@ async function fetchStream(url, onBytes, opts = {}) {
 
 // YouTube throttles single un-ranged GETs on googlevideo.com to ~1-2x playback bitrate (~30 KB/s
 // for audio). Parallel HTTP Range chunks pull the exact same file at full speed (~1-3+ MB/s).
-async function fetchChunked(url, onBytes) {
-  const clen = Number((url.match(/[?&]clen=(\d+)/) || [])[1]) || 0;
+async function fetchChunked(url, onBytes, signal) {
+  checkAborted(signal);
+  const clen = clenOf(url);
   const chunkSize = clen > 16 * 1024 * 1024 ? 2 * 1024 * 1024 : 1024 * 1024;
   const concurrency = clen && clen <= 12 * 1024 * 1024 ? 6 : 4;
 
   const fetchRange = async (start, end, report) => {
     for (let attempt = 0; attempt < 2; attempt++) {
+      checkAborted(signal);
       try {
         const res = await fetch(url, {
           cache: 'no-store',
           credentials: 'omit',
           headers: { Range: `bytes=${start}-${end}` },
+          signal,
         });
         if (!res.ok) {
           const err = new Error(`HTTP ${res.status} for ${url}`);
@@ -64,6 +89,7 @@ async function fetchChunked(url, onBytes) {
         const bufs = [];
         let got = 0;
         for (;;) {
+          checkAborted(signal);
           const { done, value } = await reader.read();
           if (done) break;
           bufs.push(value);
@@ -78,6 +104,7 @@ async function fetchChunked(url, onBytes) {
         }
         return { status: res.status, type, total, bytes };
       } catch (err) {
+        if ((err && err.name === 'AbortError') || (signal && signal.aborted)) throw abortError();
         if ((err && (err.status === 401 || err.status === 403 || err.status === 404)) || attempt === 1) throw err;
         await new Promise((r) => setTimeout(r, 400));
       }
@@ -100,6 +127,7 @@ async function fetchChunked(url, onBytes) {
     let whole = null;
     const worker = async () => {
       while (!whole) {
+        checkAborted(signal);
         const idx = next++;
         if (idx >= ranges.length) break;
         const [s, e] = ranges[idx];
@@ -113,11 +141,12 @@ async function fetchChunked(url, onBytes) {
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, ranges.length) }, worker));
+    checkAborted(signal);
     if (whole) return new Blob([whole], { type: mime });
     const assembled = parts.reduce((n, p) => n + (p ? p.length : 0), 0);
     if (assembled === total) return new Blob(parts, { type: mime });
     // Safety net: if any chunk came back short, fall back to a plain fetch.
-    return fetchStream(url, onBytes, { credentials: 'omit' });
+    return fetchStream(url, onBytes, { credentials: 'omit', signal });
   }
 
   // Size not in URL (or small file): probe the first chunk; if it's the whole file we're done.
@@ -133,6 +162,7 @@ async function fetchChunked(url, onBytes) {
   let next = 0;
   const worker = async () => {
     for (;;) {
+      checkAborted(signal);
       const idx = next++;
       if (idx >= ranges.length) break;
       const [s, e] = ranges[idx];
@@ -141,26 +171,40 @@ async function fetchChunked(url, onBytes) {
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, ranges.length) }, worker));
+  checkAborted(signal);
   const assembled = parts.reduce((n, p) => n + (p ? p.length : 0), 0);
   if (assembled === total) return new Blob(parts, { type: mime });
-  return fetchStream(url, onBytes, { credentials: 'omit' });
+  return fetchStream(url, onBytes, { credentials: 'omit', signal });
 }
 
-async function fetchBlob(url, onBytes) {
-  if (GOOGLEVIDEO.test(url)) return fetchChunked(url, onBytes);
-  return fetchStream(url, onBytes);
+async function fetchBlob(url, onBytes, signal) {
+  if (GOOGLEVIDEO.test(url)) return fetchChunked(url, onBytes, signal);
+  return fetchStream(url, onBytes, { signal });
 }
-async function merge(videoUrl, audioUrl, job) {
+async function merge(videoUrl, audioUrl, job, signal) {
+  checkAborted(signal);
+  // Soft memory guard: keep huge 4K streams from silently OOM-crashing the offscreen tab.
+  if (clenOf(videoUrl) + clenOf(audioUrl) > MAX_MERGE_BYTES) {
+    throw new Error('This 4K video is over 550 MB — pick 1440p or 1080p so your browser does not run out of memory.');
+  }
   const next = meter(job);
-  const [video, audio] = await Promise.all(
-    [videoUrl, audioUrl].map(async (url) => new Uint8Array(await (await fetchBlob(url, next())).arrayBuffer()))
+  let [video, audio] = await Promise.all(
+    [videoUrl, audioUrl].map(async (url) => new Uint8Array(await (await fetchBlob(url, next(), signal)).arrayBuffer()))
   );
-  return new Blob([PinpickMux.mux(video, audio)], { type: 'video/mp4' });
+  checkAborted(signal);
+  const out = PinpickMux.mux(video, audio);
+  video = null;
+  audio = null;
+  return new Blob([out], { type: 'video/mp4' });
 }
 
-async function soundOnly(url, job) {
-  const file = new Uint8Array(await (await fetchBlob(url, meter(job)())).arrayBuffer());
-  return new Blob([PinpickMux.extractAudio(file)], { type: 'audio/x-m4a' });
+async function soundOnly(url, job, signal) {
+  checkAborted(signal);
+  let file = new Uint8Array(await (await fetchBlob(url, meter(job)(), signal)).arrayBuffer());
+  checkAborted(signal);
+  const out = PinpickMux.extractAudio(file);
+  file = null;
+  return new Blob([out], { type: 'audio/x-m4a' });
 }
 
 // ---- MP3 ----
@@ -227,27 +271,33 @@ function id3Frame(id, body) {
   return out;
 }
 
-async function fetchCover(url) {
+async function fetchCover(url, signal) {
+  checkAborted(signal);
   if (!url || !/^https:\/\//.test(url)) return null;
   try {
-    const res = await fetch(url, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(4500) });
+    const timeout = AbortSignal.timeout(4500);
+    const sig = signal && AbortSignal.any ? AbortSignal.any([timeout, signal]) : timeout;
+    const res = await fetch(url, { credentials: 'omit', cache: 'no-store', signal: sig });
     const mime = res.headers.get('content-type') || '';
     if (!res.ok || !/^image\/(?:jpeg|jpg|png)/i.test(mime)) return null;
     const bytes = new Uint8Array(await res.arrayBuffer());
+    checkAborted(signal);
     return bytes.length && bytes.length < 2e6 ? { bytes, mime } : null;
   } catch (_) {
+    if (signal && signal.aborted) throw abortError();
     return null;
   }
 }
 
-async function buildId3(meta) {
+async function buildId3(meta, signal) {
+  checkAborted(signal);
   if (!meta || typeof meta !== 'object') return null;
   const frames = [];
   const push = (f) => f && frames.push(f);
   push(utf16Frame('TIT2', meta.title));
   push(utf16Frame('TPE1', meta.artist));
   push(utf16Frame('TALB', meta.album));
-  const cover = await fetchCover(meta.coverUrl);
+  const cover = await fetchCover(meta.coverUrl, signal);
   if (cover) push(apicFrame(cover.bytes, cover.mime));
   if (!frames.length) return null;
   const bodyLen = frames.reduce((n, f) => n + f.length, 0);
@@ -269,9 +319,12 @@ async function buildId3(meta) {
 
 // Fetch a video's sound (M4A or WebM/Opus), decode it to PCM with the browser's own audio decoder,
 // and encode it as MP3 at the chosen constant bitrate (kbps). Everything happens on this machine.
-async function toMp3(url, bitrate, job, meta) {
-  const [file, tag] = await Promise.all([fetchBlob(url, meter(job)()), buildId3(meta)]);
+async function toMp3(url, bitrate, job, meta, signal) {
+  checkAborted(signal);
+  const [file, tag] = await Promise.all([fetchBlob(url, meter(job)(), signal), buildId3(meta, signal)]);
+  checkAborted(signal);
   const bytes = await file.arrayBuffer();
+  checkAborted(signal);
   if (!self.OfflineAudioContext) throw new Error('This browser cannot convert audio to MP3');
   const context = new OfflineAudioContext(2, 1, 44100);
   let audio;
@@ -280,6 +333,7 @@ async function toMp3(url, bitrate, job, meta) {
   } catch (err) {
     throw new Error(`Could not read the video's sound (${(err && err.message) || err})`);
   }
+  checkAborted(signal);
   if (!audio || !audio.numberOfChannels || !audio.length) throw new Error("This video's sound is empty");
   const channels = Math.min(2, audio.numberOfChannels);
   const left = audio.getChannelData(0);
@@ -288,6 +342,7 @@ async function toMp3(url, bitrate, job, meta) {
   const WME = self.WasmMediaEncoder;
   if (!WME) throw new Error('The MP3 encoder did not load');
   const encoder = await WME.createEncoder('audio/mpeg', await mp3Wasm());
+  checkAborted(signal);
   const kbps = [8, 16, 24, 32, 40, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320].includes(Number(bitrate)) ? Number(bitrate) : 320;
   encoder.configure({ channels, sampleRate, bitrate: kbps });
   const chunks = tag ? [tag] : [];
@@ -300,9 +355,14 @@ async function toMp3(url, bitrate, job, meta) {
       chunks.push(new Uint8Array(out)); // copy: the encoder reuses its output buffer
       total += out.length;
     }
-    // Yield periodically on long tracks so other offscreen jobs and progress updates keep moving.
-    if ((block & 255) === 255) await new Promise((r) => setTimeout(r, 0));
+    // Yield periodically on long tracks so other offscreen jobs, progress updates and cancels keep moving.
+    if ((block & 255) === 255) {
+      checkAborted(signal);
+      await new Promise((r) => setTimeout(r, 0));
+      checkAborted(signal);
+    }
   }
+  checkAborted(signal);
   const tail = encoder.finalize();
   if (tail && tail.length) {
     chunks.push(new Uint8Array(tail));
@@ -312,27 +372,45 @@ async function toMp3(url, bitrate, job, meta) {
   return new Blob(chunks, { type: 'audio/mpeg' });
 }
 
+function errReply(err) {
+  return {
+    ok: false,
+    error: String((err && err.message) || err),
+    aborted: !!(err && err.name === 'AbortError'),
+    code: err && err.code,
+  };
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.target !== 'pinpick-offscreen') return;
 
+  if (msg.type === 'cancel-all') {
+    for (const ctrl of activeControllers) ctrl.abort();
+    activeControllers.clear();
+    sendResponse({ ok: true });
+    return;
+  }
+
   if (msg.type === 'mux' || msg.type === 'sound') {
-    (async () => {
-      const merged = msg.type === 'sound' ? await soundOnly(msg.url, msg.job) : await merge(msg.videoUrl, msg.audioUrl, msg.job);
+    runWithController(async (signal) => {
+      const merged = msg.type === 'sound' ? await soundOnly(msg.url, msg.job, signal) : await merge(msg.videoUrl, msg.audioUrl, msg.job, signal);
+      checkAborted(signal);
       const url = URL.createObjectURL(merged);
       // Backstop: free memory even if the download never reports back.
       setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
       return { ok: true, url, size: merged.size };
-    })().then(sendResponse, (err) => sendResponse({ ok: false, error: String((err && err.message) || err) }));
+    }).then(sendResponse, (err) => sendResponse(errReply(err)));
     return true;
   }
 
   if (msg.type === 'mp3') {
-    (async () => {
-      const blob = await toMp3(msg.url, msg.bitrate, msg.job, msg.meta);
+    runWithController(async (signal) => {
+      const blob = await toMp3(msg.url, msg.bitrate, msg.job, msg.meta, signal);
+      checkAborted(signal);
       const url = URL.createObjectURL(blob);
       setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
       return { ok: true, url, size: blob.size };
-    })().then(sendResponse, (err) => sendResponse({ ok: false, error: String((err && err.message) || err) }));
+    }).then(sendResponse, (err) => sendResponse(errReply(err)));
     return true;
   }
 
@@ -354,17 +432,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // Save one pick into the chosen folder: a file's address, a video + audio pair to merge first,
   // or a video's sound to convert to MP3 first.
   if (msg.type === 'folder-save') {
-    (async () => {
+    runWithController(async (signal) => {
       const blob = msg.mp3Bitrate
-        ? await toMp3(msg.url, msg.mp3Bitrate, msg.job, msg.meta)
+        ? await toMp3(msg.url, msg.mp3Bitrate, msg.job, msg.meta, signal)
         : msg.soundOnly
-          ? await soundOnly(msg.url, msg.job)
+          ? await soundOnly(msg.url, msg.job, signal)
           : msg.audioUrl
-            ? await merge(msg.url, msg.audioUrl, msg.job)
-            : await fetchBlob(msg.url, meter(msg.job)());
+            ? await merge(msg.url, msg.audioUrl, msg.job, signal)
+            : await fetchBlob(msg.url, meter(msg.job)(), signal);
+      checkAborted(signal);
       const path = await PinpickFolder.write(msg.parts || [], msg.name, blob);
       return { ok: true, path };
-    })().then(sendResponse, (err) => sendResponse({ ok: false, error: String((err && err.message) || err), code: err && err.code }));
+    }).then(sendResponse, (err) => sendResponse(errReply(err)));
     return true;
   }
 

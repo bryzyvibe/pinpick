@@ -35,7 +35,7 @@ The version number is on that card, and what's new is in the [changelog](CHANGEL
 | Pick everything loaded | **Select all** or <kbd>⌘</kbd><kbd>A</kbd> |
 | Go deeper into a pin | Hover, then **Open**, or <kbd>⌘</kbd>-click |
 | Add the pin you're viewing | **Add this pin** |
-| Save | **Download** or <kbd>Return</kbd> |
+| Save | **Download** or <kbd>Return</kbd> (press **Stop** anytime while saving to cancel; failed picks stay in your tray with **Retry**) |
 | Stop selecting | **Done** or <kbd>Esc</kbd> |
 
 Picks are kept while you scroll, search, open pins, reload or switch tabs, until you download or clear them.
@@ -63,7 +63,7 @@ Instagram is off until you turn it on: right-click the toolbar icon → **Settin
 
 ### Sounds
 
-While you're selecting, reels show the song they use, in orange if Instagram marks it as trending. When you save a reel, Pinpick keeps its sound: press the note button in the bar, or right-click the toolbar icon → **Sounds from Instagram**. From there you can open the sound on Instagram, copy its link, or save the list as a spreadsheet. **Use audio** is in Instagram's phone app.
+While you're selecting, reels show the song they use, in orange if Instagram marks it as trending. When you save a reel or a YouTube MP3, Pinpick keeps its sound: press the note button in the bar, or right-click the toolbar icon → **Sounds**. From there you can search (`/`), filter by site or **Vibe** tag presets, paste any YouTube URL to save a tagged MP3 directly, open the sound, copy filtered links, or export a spreadsheet. **Use audio** is in Instagram's phone app.
 
 There are three ways to get the audio itself:
 
@@ -95,7 +95,7 @@ Click the folder button in the bar to change it on the spot:
 - **Collect into** one named folder, whatever you search for, like an offline board. If you've chosen a folder, the list also shows the folders already in it.
 - **Location:** Downloads, or any folder you choose. Browsers don't tell extensions where a chosen folder is, so **Show in Finder** only works with Downloads. If you choose the folder Pinpick already uses in Downloads, it spots that after your next save there and shows one location. After a restart, the browser may ask you to allow the chosen folder again; until you do, picks go to Downloads.
 
-Everything else, like renaming the *Pinterest Pins* folder, is under **All settings**, or right-click the toolbar icon → **Settings…**
+Everything else, like renaming the *Pinterest Pins* folder, **Backup & transfer**, and the **Activity log & diagnostics** drawer, is under **All settings**, or right-click the toolbar icon → **Settings…**. Open **Recent saves** from the icon menu, **Save picks into**, or the top navigation bar to search your last 250 saved references and jump back to their original post, pin or video.
 
 ## Save to a Pinterest board too
 
