@@ -174,6 +174,24 @@ document.addEventListener('keydown', (e) => {
 });
 
 const day = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+function shortFolder(folder) {
+  const parts = String(folder || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (!parts.length) return '';
+  if (parts.length >= 2 && /^(?:downloads|pinterest pins|x posts|instagram|youtube)$/i.test(parts[0])) {
+    return parts.slice(1).join(' / ');
+  }
+  return parts.slice(-2).join(' / ');
+}
+function whereLabel(file, folder) {
+  const f = shortFolder(folder);
+  const n = String(file || '').trim();
+  if (f && n) return `${f} · ${n}`;
+  return f || n || 'your Pinpick folder';
+}
 const sourceOf = (s) => (s.source === 'youtube' ? 'youtube' : 'instagram');
 const sourceLabel = (s) => (sourceOf(s) === 'youtube' ? 'YouTube' : 'Instagram');
 const folderOf = (s) => (s.savedMp3 && s.savedMp3.folder) || (s.from && s.from[0] && s.from[0].folder) || 'Unsorted';
@@ -252,7 +270,20 @@ function fullSong(s, song) {
     add(el('span', 'saved-mp3', 'MP3 saved ✓'));
     if (s.savedMp3.downloadId != null) {
       const show = el('button', 'text', 'Show in Finder');
-      show.onclick = () => chrome.runtime.sendMessage({ type: 'pinpick:reveal', downloadId: s.savedMp3.downloadId, how: 'click' }).catch(() => {});
+      show.onclick = async () => {
+        const r = await chrome.runtime
+          .sendMessage({
+            type: 'pinpick:reveal',
+            downloadId: s.savedMp3.downloadId,
+            from: 'sound',
+            how: 'click',
+            expect: { file: s.savedMp3.file || '', folder: s.savedMp3.folder || '' },
+          })
+          .catch(() => null);
+        if (r && r.via === 'not found') {
+          flash(`Saved in ${whereLabel(s.savedMp3.file, s.savedMp3.folder)}`);
+        }
+      };
       add(show);
     }
   }
@@ -469,18 +500,32 @@ async function runPasteUrl(url, folder, { force = false } = {}) {
   $('pasteSave').disabled = false;
   $('pasteSave').textContent = 'Save MP3';
   if (res && res.duplicate) {
+    const where = res.where || whereLabel(res.file, res.folder);
     const acts = [];
     if (res.downloadId != null) {
       const show = el('button', '', 'Show in Finder');
       show.type = 'button';
-      show.onclick = () => chrome.runtime.sendMessage({ type: 'pinpick:reveal', downloadId: res.downloadId, how: 'click' }).catch(() => {});
+      show.onclick = async () => {
+        const r = await chrome.runtime
+          .sendMessage({
+            type: 'pinpick:reveal',
+            downloadId: res.downloadId,
+            from: 'sound',
+            how: 'click',
+            expect: { file: res.file || '', folder: res.folder || '' },
+          })
+          .catch(() => null);
+        if (r && r.via === 'not found') {
+          flash(`Saved in ${where}`);
+        }
+      };
       acts.push(show);
     }
     const anyway = el('button', '', 'Save anyway');
     anyway.type = 'button';
     anyway.onclick = () => runPasteUrl(url, folder, { force: true });
     acts.push(anyway);
-    setPasteStatus(`Already saved in ${res.where || 'your Pinpick folder'}`, 'warn', acts);
+    setPasteStatus(`Already saved in ${where}`, 'warn', acts);
     return;
   }
   if (!res || !res.ok) {

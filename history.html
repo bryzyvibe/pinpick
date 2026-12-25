@@ -320,6 +320,25 @@
     flex: none;
     padding-top: 4px;
   }
+  .clear-note {
+    margin: -12px 0 18px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    color: var(--dim);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .clear-note a {
+    color: var(--blue);
+    text-decoration: none;
+    font-weight: 600;
+  }
+  .clear-note a:hover { text-decoration: underline; }
+  @media (prefers-color-scheme: dark) {
+    .clear-note a { color: var(--blue-hi); }
+  }
 
   /* Buttons */
   button, a.btn {
@@ -662,16 +681,19 @@
   }
 
   @media (max-width: 820px) {
-    .shell { grid-template-columns: 1fr; }
+    .shell { grid-template-columns: minmax(0, 1fr); }
     .sidebar {
       position: static;
       height: auto;
+      min-width: 0;
+      max-width: 100%;
       overflow: visible;
       border-right: 0;
       border-bottom: 1px solid var(--line);
       padding: 14px 18px 16px;
       gap: 12px;
     }
+    .canvas, .main { min-width: 0; max-width: 100%; }
     .side-label { padding: 0 2px 4px; }
     .nav { flex-direction: row; flex-wrap: wrap; gap: 6px; }
     .nav a { padding: 7px 11px; }
@@ -681,10 +703,12 @@
   }
 
   @media (max-width: 600px) {
-    .tabbar-right { flex: 1 1 100%; }
-    #list > li { flex-wrap: wrap; align-items: flex-start; }
-    .what { flex: 1 1 calc(100% - 68px); }
-    .acts { flex-basis: 100%; justify-content: flex-end; padding-top: 4px; }
+    .page-title { flex: 1 1 200px; min-width: 0; }
+    .clear-wrap { flex-wrap: wrap; max-width: 100%; }
+    .tabbar-right { flex: 1 1 100%; min-width: 0; max-width: 100%; }
+    #list > li { flex-wrap: wrap; align-items: flex-start; min-width: 0; max-width: 100%; }
+    .what { flex: 1 1 calc(100% - 68px); min-width: 0; }
+    .acts { flex-basis: 100%; flex-wrap: wrap; justify-content: flex-end; padding-top: 4px; max-width: 100%; }
     .name { white-space: normal; word-break: break-word; }
   }
 
@@ -816,6 +840,7 @@
           </span>
         </div>
       </header>
+      <p class="clear-note" id="clearNote" role="status" hidden>Pinpick still remembers what you’ve saved, so it can skip duplicates. <a href="options.html#dedupeCard">Reset that in Settings</a>.</p>
 
       <div class="tabbar" id="tabbar" hidden>
         <div class="tabs" id="kindSeg" role="group" aria-label="Filter by media type">

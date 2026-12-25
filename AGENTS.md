@@ -4,17 +4,17 @@ Read this first. It covers what Pinpick is, how it's built, how it should look a
 
 ## What it is
 
-A Chromium extension (Manifest V3) for collecting visual references. You select posts like photos on an iPhone, and Pinpick saves them in full quality into tidy, well-named folders. It works on Pinterest, and on X and Instagram when switched on. It also keeps the sounds behind saved Instagram reels.
+A Chromium extension (Manifest V3) for collecting visual and audio references. You select posts like photos on an iPhone, and Pinpick saves them in full quality into tidy, well-named folders. It works on Pinterest, and on X, Instagram and YouTube when switched on. It also keeps the sounds behind saved Instagram reels and YouTube songs, remembers what you’ve already saved to prevent duplicates, and tracks your recent saves with their original source links.
 
 The owner is a designer who gathers inspiration across many tabs at once. So speed, polish and always knowing where something came from matter more than options.
 
 ## Where things stand (25 December 2026)
 
-- `main` is **1.20.0**, which is also the latest GitHub release.
-- It adds **Duplicate protection** across Pinterest, Instagram, X and YouTube (`dedupe.js` shared key engine + `pinpickSavedIndex` up to 10,000 references with automatic backfill from existing Recent saves, Sounds and Chrome downloads; matches Pinterest `pinId` + repin `pinimg` content hashes, Instagram post/reel/carousel codes, X per-media keys, and YouTube `videoId` per format; shows on-page `Saved` tile badges, skips duplicates on tap/drag/`Select all`/backend download with exact folder + filename notice, **Show in Finder**, and **Pick anyway** / **Save anyway** overrides, plus Settings toggle, 2-step reset and Backup & transfer sync).
-- Previous release **1.19.1** added **Stop & Retry** cancellable downloads, **Recent saves** source history (`history.html`/`history.js`), the **Obsidian + Luminous Cobalt** studio redesign across Sounds, Recent saves, and Settings, **Paste YouTube URL** MP3 drawer, **Vibe** tag presets and filter pills, **Collections** cleanup and live Finder folder sync, inline folder error notices, collapsible **Activity log & diagnostics**, GPU-composited `scaleX` progress fill, `prefers-reduced-motion` support, unified `Esc`/focus popover handling, and a 550 MB 4K offscreen mux guard.
-- Release **1.18.5** added the YouTube downloader (MP4 up to 4K or MP3 up to 320 kbps with ID3 tags and cover art), Instagram → YouTube full-song MP3 workflow, **Backup & transfer**, and Dia/Instagram UI fixes.
-- The rest of this guide describes 1.17.0.
+- `main` is **1.20.1** (also the latest GitHub release), fixing the audit findings from 1.20.0.
+- **1.20.1** fixes partial/stopped Instagram carousel retries, safe ownership-checked **Show in Finder** (plus **Show in Finder** on Recent saves), per-tab **Stop** cancellation, deleted/moved file detection, within-batch duplicate repins, non-destructive backup import (keeping local settings by default with an inline apply option), worker-serialized index reset/import, narrow 420px page layout, automatic test cleanup (`KEEP=1` to keep), LAME LGPL notice, and updated docs.
+- **1.20.0** added Duplicate protection across Pinterest, Instagram, X and YouTube.
+- **1.19.1** added **Stop & Retry**, **Recent saves** (`history.*`), the Obsidian + Luminous Cobalt studio redesign, **Paste YouTube URL**, **Vibe** presets/filters, **Collections** cleanup & live Finder sync, and diagnostics.
+- **1.18.5** added the YouTube downloader (MP4/MP3 with ID3 tags), Instagram → YouTube full-song MP3 workflow, and **Backup & transfer**.
 
 Update this section whenever a version ships or a branch changes.
 
@@ -22,38 +22,47 @@ Update this section whenever a version ships or a branch changes.
 
 ```sh
 git status                  # is somebody else's work in the tree?
-tests/run.sh                # every suite, about two minutes
+tests/run.sh                # every suite, about two minutes (auto-cleans on pass)
 tests/run.sh sounds picks   # just the ones you need
+KEEP=1 tests/run.sh sounds  # keep logs and screenshots even when passing
 ```
 
-There's no build step, no package.json and no dependencies in 1.17.0: plain JavaScript that the browser runs as it is. You need Node 22 or later and Google Chrome for the tests.
+There's no build step and no `package.json`: plain JavaScript that the browser runs as it is, plus one vendored MP3 encoder in `vendor/wasm-media-encoders/` (MIT wrapper + LGPL-2.0-or-later LAME `mp3.wasm`). You need Node 22 or later and Google Chrome for the tests.
 
 ## How it fits together
 
 ```
 the site's page (MAIN world)     sites/<site>-page.js   reads the site's own data
         ^ DOM events, answered synchronously
-content script (isolated)        sites/<site>.js        sets globalThis.PinpickSite
+content script (isolated)        dedupe.js              shared duplicate key engine
+                                 sites/<site>.js        sets globalThis.PinpickSite
                                  content.js             select mode, the bar, its menus, the picks
         ^ chrome.runtime messages ("pinpick:…")
-service worker                   background.js          finds the best file, names, numbers, downloads
+service worker                   background.js          finds the best file, names, numbers, dedupe, downloads
         ^ chrome.runtime messages
-offscreen page                   offscreen.js           joins video and sound, writes to a chosen folder
-extension pages                  options.*  sounds.*    settings, and the Sounds page
+offscreen page                   offscreen.js           joins video and sound, encodes MP3, writes to a chosen folder
+extension pages                  options.*  sounds.*  history.*   Settings, Sounds, and Recent saves
 ```
 
 | File | Job |
 | --- | --- |
 | `content.js` | Everything you see on a site. The same on every site: differences belong in `sites/` |
-| `sites/<site>.js` | The site adapter: how to find posts and describe them |
+| `dedupe.js` | Canonical identity keys and saved-index helpers shared by content scripts, worker, pages and tests |
+| `sites/<site>.js` | The site adapter (`pinterest`, `x`, `instagram`, `youtube`): how to find posts and describe them |
 | `sites/<site>-page.js` | Runs in the page's own world, to read data it has already loaded |
 | `sites/instagram-post.js` | Turns one Instagram post's data into files and a sound. Used by the content script and the worker |
 | `sites/pinterest-boards.js` | Lists, makes and saves to Pinterest boards |
-| `background.js` | Sites on and off, resolving media, downloads, numbering, sounds, self-update |
+| `sites/youtube-formats.js` | Asks YouTube for public MP4/audio formats and ranks song search matches |
+| `background.js` | Sites on and off, resolving media, downloads, per-tab cancellation, numbering, dedupe index, sounds, history, self-update |
+| `offscreen.js` | Joins video and sound, encodes tagged MP3s, writes to a chosen folder (per-job cancellable) |
 | `mux.js` | Joins separate picture and sound, and copies the sound out as `.m4a`. No re-encoding |
+| `vendor/wasm-media-encoders/` | Vendored LAME WebAssembly MP3 encoder (MIT wrapper, LGPL-2.0-or-later LAME `mp3.wasm`) |
 | `folder.js` | A folder the user chose (File System Access), and the names and numbers in it |
 | `names.js` | File names, with different rules per site |
 | `songs.js` | Song Finder: matches songs in Apple's catalog |
+| `options.html`, `options.js` | Settings page: folders, collections, duplicate protection, sites, backup & transfer, diagnostics |
+| `sounds.html`, `sounds.js` | Sounds library: player, Name it, Song Finder, Vibe tags, YouTube MP3 search & Paste URL |
+| `history.html`, `history.js` | Recent saves: last 250 downloads with thumbnails, filters, Show in Finder, and source links |
 
 ### One save, start to finish
 
@@ -97,7 +106,11 @@ extension pages                  options.*  sounds.*    settings, and the Sounds
 | --- | --- |
 | `pinpickSettings` | Settings. Defaults are in `DEFAULT_SETTINGS` |
 | `pinpickTray` | The picks waiting to be saved |
-| `pinpickSounds` | Saved Instagram sounds: `{ id, kind, title, artist, url, trending, from[], named, noSong, match }` |
+| `pinpickSounds` | Saved Instagram and YouTube sounds: `{ id, source, kind, title, artist, url, trending, vibe, from[], named, noSong, match, savedMp3 }` |
+| `pinpickHistory` | The last 250 saved references with thumbnails, folders, download IDs and source links |
+| `pinpickSavedIndex` | Duplicate-protection index mapping canonical platform keys to `{ file, folder, at, site, kind, downloadId, missing }` (thousands of saves) |
+| `pinpickSavedIndexBackfilled` | One-time flag marking that existing history/sounds/downloads were seeded into `pinpickSavedIndex` |
+| `pinpickYtHandoff` | Short-lived handoff marker when opening YouTube search in MP3 Select mode from Sounds |
 | `pinpickBoardChoice` | The Pinterest board for each search |
 | `pinpickTops` | The highest number used in each folder |
 | `pinpickFlat`, `pinpickFollows`, `pinpickSame` | What Pinpick has learned about this browser's downloads |
@@ -119,10 +132,12 @@ Think iOS Photos: calm, quick and native-looking. Reuse what's here before inven
 - Progress fills the pill itself, with a ring in the button. The result shows where the count was. No toasts or dialogs on the site's page.
 - Motion is short (120–240 ms) and only confirms what you did.
 
-**Settings and Sounds pages**
+**Settings, Sounds, and Recent saves pages**
 
-- Light and dark through the CSS variables at the top of each file (`--bg`, `--card`, `--ink`, `--dim`, `--line`, `--blue`, `--field`).
-- White cards with 16px corners, round buttons, one blue button per row.
+- Unified Obsidian + Luminous Cobalt 2-column studio shell (`236px` sticky left sidebar + centered main canvas, collapsing cleanly below `820px` and fitting down to `420px` with zero horizontal scroll).
+- Light and dark mode through shared CSS variables (`--bg`, `--rail`, `--card`, `--ink`, `--dim`, `--line`, `--blue`, `--blue-hi`, `--field`).
+- Sculpted `14px` individual cards with hairline borders and subtle cobalt hover/active glow, underline tabs with a `2px` cobalt indicator, pill toggle switches, and one blue primary button per row.
+- `prefers-reduced-motion` respected across all pages and the toolbar.
 - Changes save as you make them. There's no Save button on the settings page.
 
 **Rules learned from the owner's feedback**
@@ -168,17 +183,21 @@ Think iOS Photos: calm, quick and native-looking. Reuse what's here before inven
 
 ## Tests
 
-`tests/run.sh` starts a separate headless Chrome for each suite, on real public pages. Everything goes in a temporary folder, including screenshots: look at them after a visual change. Test another copy with `SRC=/path tests/run.sh`.
+`tests/run.sh` starts a separate headless Chrome for each suite in a temporary folder (`${TMPDIR:-/tmp}/pinpick-tests.XXXXXX`). Each suite deletes its browser profile and unpacked extension copy as it finishes; if every suite passes, the whole run folder is removed automatically (set `KEEP=1` to keep screenshots and logs, or inspect them whenever a suite fails). Ctrl-C closes spawned Chromes and cleans up. Test another copy with `SRC=/path tests/run.sh`.
 
 | Suite | Covers |
 | --- | --- |
 | `pinterest`, `menu-a`, `menu-b` | Names, numbering, sorting, collections, chosen folder |
 | `x` | X, on `tests/fake-x.html` |
-| `instagram-grid`, `-reel`, `-car`, `-reels` | Instagram, signed out |
+| `youtube` | YouTube MP4/MP3 quality, muxing, ID3 tags, formats (on `tests/fake-youtube.html`) |
+| `instagram-grid`, `-reel`, `-car`, `-reels` | Instagram, signed out (`-reels` skips cleanly if redirected to login) |
 | `sound-files` | `.m4a` files and **Save sound** |
 | `sounds` | The Sounds page: player, **Name it**, Song Finder, YouTube search |
 | `picks` | The **Your picks** panel |
 | `settings` | The settings page |
+| `v119` | Studio pages, GPU `scaleX` fill, reduced motion, popover Esc, Stop/Retry, Recent saves, Vibe filters, Paste URL, diagnostics |
+| `dedupe`, `dedupe-unit` | Duplicate protection across platforms, tile badges, overrides, Settings toggle & backup sync |
+| `audit` | Carousel partial/stopped retry, safe Show in Finder, per-tab Stop, deleted files, backup settings preservation, within-batch dedupe, 420px layout |
 | `songs`, `names` | Song matching, and file names (printed for you to read) |
 
 They use live sites, so a failure can be a slow page or a removed post. Run that suite again by itself before you believe it. Not covered: signed-in pages, the browser's permission prompt, and saving to a real board. Ask the owner to check those.

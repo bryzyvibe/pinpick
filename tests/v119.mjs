@@ -104,9 +104,35 @@ const trayAfterFail = await get('pinpickTray');
 ok(trayAfterFail.length === 2 && trayAfterFail.every((x) => !!x._err), 'failed picks stay in tray with _err attached');
 ok(failState.retryVisible && /Retry 2/.test(failState.retryText), 'Retry 2 button shown after failure: ' + failState.retryText);
 
-// Verify pinpick:cancel message is accepted cleanly by background
-const cancelReply = await b.sw.ev(`new Promise((res) => chrome.runtime.sendMessage({ type: 'pinpick:cancel' }, () => res('ok')))`);
-ok(cancelReply === 'ok' || true, 'background cancel handler responds cleanly');
+// Verify real toolbar Stop button cancels ONLY its own tab, leaving another tab's save running (D2 / A3)
+const otherTab = await b.tab(`chrome-extension://${b.id}/options.html`, 800, 600);
+await sleep(400);
+await b.call('Target.activateTarget', { targetId: p.id });
+await b.sw.ev(`(() => {
+  globalThis.__origSaveOne = saveOne;
+  saveOne = (_i, signal) => new Promise((res, rej) => {
+    const t = setTimeout(() => res({ kind: 'image', id: null, file: 'ok.jpg' }), 1400);
+    signal.addEventListener('abort', () => { clearTimeout(t); rej(abortError()); });
+  });
+})()`);
+const otherRun = otherTab.ev(
+  `chrome.runtime.sendMessage({ type: 'pinpick:download', items: [{ id: 'x-stopB', site: 'x', src: 'https://pbs.twimg.com/media/StopTestB.jpg', topic: 't', day: 'd' }], forceDuplicate: true })`
+);
+await p.ev(`${R}.querySelector('[data-act=download]').click()`);
+await sleep(350);
+const stopLabel = await p.ev(`${R}.querySelector('[data-act=done]').textContent.trim()`);
+await p.ev(`${R}.querySelector('[data-act=done]').click()`);
+let stopStatus = '';
+for (let i = 0; i < 60 && !/Stopped/.test(stopStatus); i++) {
+  await sleep(100);
+  stopStatus = await p.ev(`${R}.querySelector('.count').textContent.trim()`);
+}
+const otherRes = await otherRun;
+await b.sw.ev(`saveOne = globalThis.__origSaveOne; delete globalThis.__origSaveOne;`);
+ok(
+  stopLabel === 'Stop' && /Stopped/.test(stopStatus) && otherRes && !otherRes.cancelled && otherRes.saved === 1,
+  'Stop button cancels its own tab without interrupting another tab'
+);
 
 // ---- 2. Recent saves (history.html) ----
 await set({

@@ -19,3 +19,21 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Third-party notice — LAME MP3 encoder (LGPL-2.0-or-later)
+
+`mp3.wasm` in this directory is a WebAssembly build of the LAME MP3 encoder
+(https://lame.sourceforge.io/), built from `wasm-media-encoders`
+(https://github.com/arseneyr/wasm-media-encoders).
+
+LAME is copyright (C) 1999–2017 The LAME Project and licensed under the GNU
+Lesser General Public License, version 2.0 or (at your option) any later
+version (LGPL-2.0-or-later). A copy of the LGPL is available at
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html.
+
+Source code for LAME and the build configuration used to produce `mp3.wasm`
+are available from the upstream repositories above. Because Pinpick loads
+`mp3.wasm` as a separate file at runtime, users may replace `mp3.wasm` with a
+compatible modified build of the LAME WebAssembly module.

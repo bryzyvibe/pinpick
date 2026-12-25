@@ -1,7 +1,8 @@
 // Pinpick offscreen helper: the service worker can't make blob: URLs or write to a folder the
 // user chose, so merging video + audio into one MP4, and saving into the chosen folder, happen here.
 
-const activeControllers = new Set();
+const activeControllers = new Map(); // jobKey -> AbortController
+let anonJob = 0;
 function abortError() {
   const err = new Error('Cancelled');
   err.name = 'AbortError';
@@ -10,12 +11,15 @@ function abortError() {
 function checkAborted(signal) {
   if (signal && signal.aborted) throw abortError();
 }
-function runWithController(fn) {
+function runWithController(job, fn) {
   const ctrl = new AbortController();
-  activeControllers.add(ctrl);
+  const key = job ? String(job) : `anon-${++anonJob}`;
+  activeControllers.set(key, ctrl);
   return Promise.resolve()
     .then(() => fn(ctrl.signal))
-    .finally(() => activeControllers.delete(ctrl));
+    .finally(() => {
+      if (activeControllers.get(key) === ctrl) activeControllers.delete(key);
+    });
 }
 
 // Tell the service worker how much of a pick has arrived. A merged video is two files, counted together.
@@ -384,15 +388,29 @@ function errReply(err) {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.target !== 'pinpick-offscreen') return;
 
+  if (msg.type === 'cancel-jobs') {
+    const jobs = Array.isArray(msg.jobs) ? msg.jobs : [];
+    for (const job of jobs) {
+      const key = String(job);
+      const ctrl = activeControllers.get(key);
+      if (ctrl) {
+        ctrl.abort();
+        activeControllers.delete(key);
+      }
+    }
+    sendResponse({ ok: true });
+    return;
+  }
+
   if (msg.type === 'cancel-all') {
-    for (const ctrl of activeControllers) ctrl.abort();
+    for (const ctrl of activeControllers.values()) ctrl.abort();
     activeControllers.clear();
     sendResponse({ ok: true });
     return;
   }
 
   if (msg.type === 'mux' || msg.type === 'sound') {
-    runWithController(async (signal) => {
+    runWithController(msg.job, async (signal) => {
       const merged = msg.type === 'sound' ? await soundOnly(msg.url, msg.job, signal) : await merge(msg.videoUrl, msg.audioUrl, msg.job, signal);
       checkAborted(signal);
       const url = URL.createObjectURL(merged);
@@ -404,7 +422,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === 'mp3') {
-    runWithController(async (signal) => {
+    runWithController(msg.job, async (signal) => {
       const blob = await toMp3(msg.url, msg.bitrate, msg.job, msg.meta, signal);
       checkAborted(signal);
       const url = URL.createObjectURL(blob);
@@ -432,7 +450,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // Save one pick into the chosen folder: a file's address, a video + audio pair to merge first,
   // or a video's sound to convert to MP3 first.
   if (msg.type === 'folder-save') {
-    runWithController(async (signal) => {
+    runWithController(msg.job, async (signal) => {
       const blob = msg.mp3Bitrate
         ? await toMp3(msg.url, msg.mp3Bitrate, msg.job, msg.meta, signal)
         : msg.soundOnly
