@@ -33,6 +33,7 @@
   const state = {
     active: false,
     busy: false,
+    stopping: false,
     tray: new Map(), // id -> item, in pick order. Persisted to chrome.storage.local.
   };
   let drag = null; // { value, last }
@@ -53,10 +54,10 @@
     .pinpick-mark { top: 10px; right: 10px; width: 26px; height: 26px; border-radius: 50%;
       box-sizing: border-box; border: 2px solid rgba(255,255,255,.96); background: rgba(0,0,0,.28);
       box-shadow: 0 1px 6px rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center;
-      opacity: 0; transform: scale(.5);
-      transition: opacity .18s ease, transform .24s cubic-bezier(.2,.9,.3,1.35), background-color .15s ease; }
-    .pinpick-mark svg { width: 14px; height: 14px; opacity: 0; transform: scale(.4);
-      transition: opacity .14s ease, transform .22s cubic-bezier(.2,.9,.3,1.5); }
+      opacity: 0; transform: scale(.92);
+      transition: opacity .13s cubic-bezier(0.23, 1, 0.32, 1), transform .13s cubic-bezier(0.23, 1, 0.32, 1), background-color .13s ease; }
+    .pinpick-mark svg { width: 14px; height: 14px; opacity: 0; transform: scale(.92);
+      transition: opacity .13s cubic-bezier(0.23, 1, 0.32, 1), transform .13s cubic-bezier(0.23, 1, 0.32, 1); }
     .pinpick-open { right: 8px; bottom: 8px; height: 26px; padding: 0 10px 0 8px; border-radius: 999px;
       display: none; align-items: center; gap: 4px; border: 1px solid rgba(255,255,255,.16);
       background: rgba(20,20,22,.84);
@@ -85,16 +86,22 @@
       object-fit: cover; z-index: 39 !important; pointer-events: none !important; border-radius: inherit;
       opacity: 0; transition: opacity .2s ease; background: transparent; }
     .pinpick-preview.pinpick-playing { opacity: 1; }
+    @media (prefers-reduced-motion: reduce) {
+      .pinpick-veil, .pinpick-mark, .pinpick-mark svg, .pinpick-open, .pinpick-preview {
+        transition-duration: .01ms !important;
+      }
+      .pinpick-mark, .pinpick-mark svg { transform: none !important; }
+    }
   `;
   document.documentElement.appendChild(pageStyle);
 
   const CHECK_SVG =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   const OPEN_SVG =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M9 7h8v8"/></svg>';
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M9 7h8v8"/></svg>';
 
   const NOTE_SVG =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
 
   // ---------------------------------------------------------------------------
   // Where picks get filed: the search / board you came from. Pin pages inherit it,
@@ -281,13 +288,18 @@
     render();
   }
 
+  let traySeen = false;
   try {
-    chrome.storage.local.get(STORE_KEY).then((res) => loadTray(res[STORE_KEY]));
+    chrome.storage.local.get(STORE_KEY).then((res) => {
+      if (!traySeen) loadTray(res[STORE_KEY]);
+    });
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local' || !changes[STORE_KEY]) return;
+      traySeen = true;
       const next = changes[STORE_KEY].newValue || [];
       const same =
-        next.length === state.tray.size && next.every((it) => state.tray.has(it.id));
+        next.length === state.tray.size &&
+        next.every((it) => state.tray.has(it.id) && (state.tray.get(it.id)._err || '') === (it._err || ''));
       if (!same) loadTray(next);
     });
   } catch (_) {}
@@ -506,9 +518,7 @@
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (popOpen() && !fromToolbar(e)) closePop();
-      if (cpopOpen() && !fromToolbar(e)) closeCPop();
-      if (tpopOpen() && !fromToolbar(e)) closeTPop();
+      if (!fromToolbar(e)) closeAllPops();
       if (!state.active || passThrough || e.button !== 0 || fromToolbar(e)) return;
       const tile = tileFrom(e.target);
       if (!tile) return;
@@ -590,18 +600,32 @@
     (e) => {
       const t = (e.composedPath && e.composedPath()[0]) || e.target; // see inside Pinpick's own popover too
       const typing = t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName || ''));
-      if (e.key === 'Escape' && tpopOpen()) {
-        swallow(e);
-        closeTPop();
-        return;
-      }
-      // This listener runs in capture phase, before the menu's own Escape handler. Close the
-      // format menu here, not select mode, and put focus back on its button.
-      if (e.key === 'Escape' && fpopOpen()) {
-        swallow(e);
-        closeFPop();
-        btn.fmt.focus({ preventScroll: true });
-        return;
+      // Close any open popover first (before exiting select mode) and return focus to its trigger.
+      if (e.key === 'Escape') {
+        if (tpopOpen()) {
+          swallow(e);
+          closeTPop();
+          countEl.focus({ preventScroll: true });
+          return;
+        }
+        if (fpopOpen()) {
+          swallow(e);
+          closeFPop();
+          btn.fmt.focus({ preventScroll: true });
+          return;
+        }
+        if (cpopOpen()) {
+          swallow(e);
+          closeCPop();
+          btn.dest.focus({ preventScroll: true });
+          return;
+        }
+        if (popOpen()) {
+          swallow(e);
+          closePop();
+          btn.board.focus({ preventScroll: true });
+          return;
+        }
       }
       if (typing || !state.active) return;
       if (e.key === 'Escape') {
@@ -628,13 +652,15 @@
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `
     <style>
-      :host { all: initial; }
+      :host { all: initial; --ease-out: cubic-bezier(0.23, 1, 0.32, 1); }
       * { box-sizing: border-box; }
-      .wrap { position: fixed; left: 50%; bottom: 22px; transform: translate3d(-50%, 0, 0);
+      .wrap { position: fixed; left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translate3d(-50%, 0, 0);
+        max-width: calc(100vw - 24px);
         isolation: isolate; backface-visibility: hidden; contain: layout style;
         font: 500 13px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
         color: #f5f5f7; -webkit-font-smoothing: antialiased; letter-spacing: -0.01em; }
       .bar { position: relative; overflow: hidden; display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 999px;
+        max-width: 100%;
         isolation: isolate; transform: translateZ(0); backface-visibility: hidden;
         background: rgba(24, 24, 27, .78);
         -webkit-backdrop-filter: blur(28px) saturate(1.7); backdrop-filter: blur(28px) saturate(1.7);
@@ -643,14 +669,15 @@
       .bar > :not(.fill) { position: relative; z-index: 2; transform: translateZ(0); }
 
       /* Progress: a soft fill that sweeps across the whole pill */
-      .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; z-index: 0; pointer-events: none; opacity: 0;
+      .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; z-index: 0; pointer-events: none; opacity: 0;
+        transform: scaleX(0); transform-origin: left; will-change: transform;
         background: linear-gradient(90deg, rgba(10,132,255,.10), rgba(10,132,255,.32));
-        transition: width .45s cubic-bezier(.3,.7,.2,1), opacity .4s ease, background .4s ease; }
+        transition: transform .35s var(--ease-out), opacity .25s ease, background .35s ease; }
       .fill::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 60px;
         background: linear-gradient(90deg, transparent, rgba(255,255,255,.16));
         animation: pp-shimmer 1.1s ease-in-out infinite; }
       .bar.busy .fill { opacity: 1; }
-      .bar.finished .fill { opacity: 1; width: 100% !important;
+      .bar.finished .fill { opacity: 1; transform: scaleX(1) !important;
         background: linear-gradient(90deg, rgba(48,209,88,.10), rgba(48,209,88,.28)); }
       .bar.finished .fill::after { display: none; }
       @keyframes pp-shimmer { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
@@ -673,9 +700,14 @@
       .count .chev { width: 11px; height: 11px; margin-left: 5px; opacity: .55; vertical-align: -1px; }
       .count { padding: 0 12px; min-width: 104px; text-align: center; white-space: nowrap; color: rgba(255,255,255,.62);
         font-variant-numeric: tabular-nums; }
-      .count b { color: #fff; font-weight: 600; margin-right: 5px; }
+      .count b { color: #fff; font-weight: 600; margin-right: 1px; }
       .count.ok { color: #30D158; }
       .count.warn { color: #FF9F0A; }
+      .stop { background: #3D1F20; color: #FF6961; font-weight: 600; box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+      .stop:hover { background: #4F2322; color: #fff; }
+      .stop:disabled, .stop:disabled:hover { background: #2E1F20; color: rgba(255,105,97,.65); cursor: default; transform: none; }
+      .retry { color: #FF9F0A; font-weight: 600; background: rgba(255,159,10,.14); }
+      .retry:hover { background: rgba(255,159,10,.24); }
       .sep { width: 1px; height: 18px; background: rgba(255,255,255,.12); margin: 0 2px; }
       [hidden] { display: none !important; }
 
@@ -724,7 +756,7 @@
       .fmt.on .pin { color: #64D2FF; }
       .fmt:disabled { cursor: default; transform: none; color: rgba(255,255,255,.45); }
       .fmt:disabled:hover { background: transparent; }
-      .fpop { width: 328px; max-height: min(540px, 80vh); }
+      .fpop { width: 328px; max-height: min(540px, 80vh); transform-origin: 75% 100%; }
       .fpop .seg { margin-bottom: 2px; }
       .fsec .pop-label { padding-top: 12px; }
       .fquals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 0 2px; }
@@ -733,16 +765,29 @@
       .fquals button:hover { color: #fff; background: rgba(255,255,255,.12); }
       .fquals button.sel { color: #fff; background: #0A84FF; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
       .fquals button.sel:hover { background: #2B95FF; }
+      .row.coll { box-sizing: border-box; display: flex; align-items: center; cursor: pointer; white-space: nowrap;
+        transition: background-color .15s ease, color .15s ease; }
+      .row.coll:hover { background: rgba(255,255,255,.09); }
+      .row.coll:focus-visible { outline: 2px solid #0A84FF; outline-offset: -2px; }
       .row.coll .thumb { background: rgba(100,210,255,.14); color: #64D2FF; }
-      .pop { position: absolute; right: 0; bottom: calc(100% + 10px); width: 304px; max-height: min(420px, 70vh);
+      .row.coll .rm-coll { width: 22px; height: 22px; padding: 0; border-radius: 999px; flex: none; justify-content: center;
+        color: rgba(255,255,255,.48); opacity: 0; }
+      .row.coll .rm-coll svg { width: 11px; height: 11px; }
+      .row.coll:hover .rm-coll, .row.coll:focus-within .rm-coll, .row.coll .rm-coll:focus-visible { opacity: 1; }
+      .row.coll .rm-coll:hover { color: #fff; background: rgba(255,255,255,.14); }
+      @media (hover: none) { .row.coll .rm-coll { opacity: 1; } }
+      .pop { position: absolute; right: 0; bottom: calc(100% + 10px); width: 304px; max-width: calc(100vw - 24px); max-height: min(420px, 70vh);
         display: flex; flex-direction: column; padding: 8px; border-radius: 18px;
         background: rgba(30,30,32,.94); -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6);
         border: 1px solid rgba(255,255,255,.10);
         box-shadow: 0 18px 50px rgba(0,0,0,.42), 0 2px 8px rgba(0,0,0,.24), inset 0 1px 0 rgba(255,255,255,.06);
-        transform-origin: 85% 100%; animation: pp-pop .16s cubic-bezier(.2,.8,.2,1); }
+        transform-origin: 82% 100%; animation: pp-pop .16s var(--ease-out); }
       @keyframes pp-pop { from { opacity: 0; transform: translateY(4px) scale(.97); } }
-      .pop-head { padding: 6px 8px 8px; font-weight: 600; color: #fff; display: flex; justify-content: space-between; }
+      @keyframes pp-tpop { from { opacity: 0; transform: translateX(-50%) translateY(4px) scale(.97); } }
+      .pop-head { padding: 6px 8px 8px; font-weight: 600; color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       .pop-head small { font-weight: 500; color: rgba(255,255,255,.45); }
+      .pop-head-links { display: inline-flex; align-items: center; gap: 2px; margin: -5px -6px -5px 0; }
+      .pop-head-links .link { margin: 0; }
       .pop-find { all: unset; box-sizing: border-box; height: 34px; padding: 0 12px; border-radius: 10px; margin: 0 0 6px;
         background: rgba(255,255,255,.08); color: #fff; font: inherit; }
       .pop-find::placeholder { color: rgba(255,255,255,.4); }
@@ -751,6 +796,10 @@
       .pop-list::-webkit-scrollbar { width: 6px; }
       .pop-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,.18); border-radius: 3px; }
       .pop-label { padding: 10px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: .02em; color: rgba(255,255,255,.42); text-transform: uppercase; }
+      .pop-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .sync-link { height: 22px; margin: -4px -6px -4px 0; padding: 0 7px; font-size: 11px; font-weight: 500; letter-spacing: 0;
+        text-transform: none; color: #64D2FF; }
+      .sync-link:hover { color: #fff; background: rgba(100,210,255,.16); }
       .pop-msg { padding: 14px 10px; color: rgba(255,255,255,.6); line-height: 1.4; white-space: normal; }
       .row { width: 100%; height: 42px; padding: 0 8px; border-radius: 10px; gap: 10px; justify-content: flex-start; font-weight: 500; }
       .row:active { transform: none; }
@@ -764,10 +813,10 @@
       .row.create .thumb { background: rgba(255,69,58,.18); color: #FF453A; }
       .row.off .name { color: rgba(255,255,255,.62); }
       /* "Save picks into": sorting, collections and location in one place */
-      .cpop { width: 328px; max-height: min(560px, 82vh); }
+      .cpop { width: 328px; max-height: min(560px, 82vh); transform-origin: 65% 100%; }
       .cpop > :not(.clist) { flex: none; }
       .cpop .pop-label { padding-bottom: 6px; }
-      .clist { max-height: 180px; }
+      .clist { max-height: 224px; }
       .cpath { margin: 0 0 4px; padding: 0 8px; font-size: 12px; line-height: 1.4; color: rgba(255,255,255,.45); white-space: normal; overflow-wrap: anywhere; }
       .cpath b { color: #64D2FF; font-weight: 600; }
       .seg { display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: rgba(255,255,255,.07); }
@@ -778,7 +827,8 @@
       .seg .t { overflow: hidden; text-overflow: ellipsis; }
       .places button { flex: 1 1 0; }
       /* "Your picks": what's in the tray, and where each one came from */
-      .tpop { left: 50%; right: auto; width: 348px; margin-left: -174px; max-height: min(520px, 76vh); transform-origin: 50% 100%; }
+      .tpop { left: 50%; right: auto; width: min(348px, calc(100vw - 24px)); margin-left: 0; max-height: min(520px, 76vh);
+        transform: translateX(-50%); transform-origin: 50% 100%; animation: pp-tpop .16s var(--ease-out); }
       .tpop > :not(.tlist) { flex: none; }
       .tsites { margin: 0 0 4px; }
       .tlist { overflow-y: auto; overscroll-behavior: contain; }
@@ -793,14 +843,19 @@
       .thead button:hover { color: #fff; }
       .tgrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
       .tpick { position: relative; aspect-ratio: 1; }
-      .tpick a { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 9px; overflow: hidden;
+      .tpick a { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 9px; overflow: hidden;
         background: rgba(255,255,255,.08); color: rgba(255,255,255,.6); font-size: 11px; text-decoration: none; }
       .tpick a:focus-visible { outline: 2px solid #0A84FF; outline-offset: 1px; }
+      .tpick.failed a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px #FF9F0A; pointer-events: none; }
+      .tpick .was-saved { position: absolute; left: 4px; top: 4px; padding: 1px 5px; border-radius: 999px;
+        background: rgba(20,20,22,.82); color: #30D158; font-size: 9.5px; font-weight: 600; line-height: 1.3;
+        border: 1px solid rgba(48,209,88,.35); pointer-events: none; }
       .tpick img { width: 100%; height: 100%; object-fit: cover; display: block; }
       .tpick .vid { position: absolute; left: 5px; bottom: 5px; width: 13px; height: 13px; color: #fff; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); pointer-events: none; }
       .tpick button { position: absolute; top: -4px; right: -4px; width: 20px; height: 20px; padding: 0; justify-content: center;
         background: #3A3A3C; color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); opacity: 0; }
-      .tpick:hover button, .tpick button:focus-visible { opacity: 1; }
+      .tpick button::after { content: ""; position: absolute; inset: -6px; }
+      .tpick:hover button, .tpick:focus-within button, .tpick button:focus-visible { opacity: 1; }
       .tpick button svg { width: 10px; height: 10px; }
       @media (hover: none) { .tpick button { opacity: 1; } }
       .cnote { padding: 7px 8px 0; font-size: 11.5px; line-height: 1.4; color: rgba(255,255,255,.45); white-space: normal; }
@@ -823,54 +878,63 @@
         border: 1px solid rgba(255,255,255,.08); padding: 7px 11px; border-radius: 999px; white-space: nowrap;
         opacity: 0; transition: opacity .25s ease; pointer-events: none; }
       .hint.show { opacity: 1; }
+      @media (prefers-reduced-motion: reduce) {
+        .fill, button, .row.coll, .ring .val, .tog i, .tog i::after, .hint { transition-duration: .01ms !important; }
+        .fill::after, .ring.spin, .pop, .tpop { animation: none !important; }
+        button:active { transform: none; }
+      }
     </style>
     <div class="wrap">
       <div class="hint">Tap to pick · drag across to pick many · ⌘-click or “Open” to go deeper · Esc to exit</div>
       <div class="bar" role="toolbar" aria-label="Pinpick">
         <div class="fill"></div>
         <button data-act="start" title="Select ${S.items} (⌥⇧S)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.7 2.7L16.2 9.5"/></svg>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.7 2.7L16.2 9.5"/></svg>
           <span>Select</span>
         </button>
         <button data-act="done">Done</button>
         <div class="sep" data-part="sep1"></div>
-        <button class="count" data-act="picks" aria-live="polite" aria-haspopup="dialog">Select ${S.items}</button>
+        <button class="count" data-act="picks" aria-live="polite" aria-haspopup="dialog" aria-expanded="false">Select ${S.items}</button>
         <div class="sep" data-part="sep2"></div>
         <button data-act="addpin" title="Add the pin on this page">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           <span>Add this pin</span>
         </button>
         <button data-act="savesound" hidden title="Save this whole sound as an audio file">${NOTE_SVG}<span>Save sound</span></button>
         <button data-act="all" title="Select everything loaded so far (⌘A)">Select all</button>
         <button data-act="clear" title="Empty your picks">Clear</button>
         <button data-act="folder" class="icon" title="Open your picks folder" aria-label="Open your picks folder">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
         </button>
         <button data-act="sounds" class="icon" hidden title="Sounds from your saved reels" aria-label="Sounds from your saved reels">${NOTE_SVG}</button>
         <button data-act="fullsong" hidden title="Find and save the full song as MP3 on YouTube">${NOTE_SVG}<span>Get full song</span></button>
         <button data-act="reveal" class="reveal" hidden title="Show the files in Finder">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           <span class="rlabel">Show in Finder</span>
         </button>
-        <button data-act="dest" class="board dest" hidden title="Where these picks go" aria-haspopup="dialog">
-          <svg class="pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <button data-act="retry" class="retry" hidden title="Retry failed downloads">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          <span class="rtlabel">Retry</span>
+        </button>
+        <button data-act="dest" class="board dest" hidden title="Where these picks go" aria-haspopup="dialog" aria-expanded="false">
+          <svg aria-hidden="true" class="pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           <span class="bname">Pins</span>
-          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14l5-5 5 5"/></svg>
+          <svg aria-hidden="true" class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14l5-5 5 5"/></svg>
         </button>
-        <button data-act="format" class="fmt" hidden title="Save YouTube videos as MP4 or MP3" aria-haspopup="dialog">
-          <svg class="pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.2l5.2 2.8-5.2 2.8z"/></svg>
+        <button data-act="format" class="fmt" hidden title="Save YouTube videos as MP4 or MP3" aria-haspopup="dialog" aria-expanded="false">
+          <svg aria-hidden="true" class="pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.2l5.2 2.8-5.2 2.8z"/></svg>
           <span class="fname">MP4 Max</span>
-          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14l5-5 5 5"/></svg>
+          <svg aria-hidden="true" class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14l5-5 5 5"/></svg>
         </button>
-        <button data-act="board" class="board" hidden title="Also save your picks to a Pinterest board" aria-haspopup="dialog">
-          <svg class="pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></svg>
+        <button data-act="board" class="board" hidden title="Also save your picks to a Pinterest board" aria-haspopup="dialog" aria-expanded="false">
+          <svg aria-hidden="true" class="pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></svg>
           <span class="bname">Board</span>
           <span class="new" hidden>new</span>
-          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14l5-5 5 5"/></svg>
+          <svg aria-hidden="true" class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14l5-5 5 5"/></svg>
         </button>
         <button data-act="download" class="primary" disabled>
-          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 19.5h14"/></svg>
-          <svg class="ring" viewBox="0 0 20 20"><circle class="trk" cx="10" cy="10" r="8"/><circle class="val" cx="10" cy="10" r="8"/></svg>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 19.5h14"/></svg>
+          <svg aria-hidden="true" class="ring" viewBox="0 0 20 20"><circle class="trk" cx="10" cy="10" r="8"/><circle class="val" cx="10" cy="10" r="8"/></svg>
           <span>Download</span>
         </button>
       </div>
@@ -893,12 +957,18 @@
       </div>
       <div class="pop cpop" hidden role="dialog" aria-label="Where picks go">
         <div class="pop-head">Save picks into
-          <button class="link" data-act="settings" title="Open all of Pinpick's settings">All settings</button>
+          <span class="pop-head-links">
+            <button class="link" data-act="history" title="See your recently saved picks">Recent</button>
+            <button class="link" data-act="settings" title="Open all of Pinpick's settings">All settings</button>
+          </span>
         </div>
         <div class="cpath"></div>
         <div class="pop-label">Sort by</div>
         <div class="seg layouts" role="group" aria-label="Sort by"></div>
-        <div class="pop-label">Or collect into</div>
+        <div class="pop-label pop-label-row">
+          <span>Or collect into</span>
+          <button class="sync-link" data-act="reconnect" hidden title="Allow reading your linked folder again to list its Finder subfolders">Sync Finder folders</button>
+        </div>
         <input class="pop-find cfind" type="text" placeholder="New or find a collection" spellcheck="false" autocomplete="off">
         <div class="pop-list clist" role="listbox"></div>
         <div class="pop-label">Location</div>
@@ -934,6 +1004,7 @@
     all: $('[data-act="all"]'),
     clear: $('[data-act="clear"]'),
     reveal: $('[data-act="reveal"]'),
+    retry: $('[data-act="retry"]'),
     folder: $('[data-act="folder"]'),
     sounds: $('[data-act="sounds"]'),
     fullsong: $('[data-act="fullsong"]'),
@@ -959,10 +1030,21 @@
       setActive(true);
       hintEl.classList.add('show');
       setTimeout(() => hintEl.classList.remove('show'), 3600);
-    } else if (act === 'done') setActive(false);
-    else if (act === 'all') selectAllLoaded();
+    } else if (act === 'done') {
+      if (state.busy) {
+        if (state.stopping) return;
+        state.stopping = true;
+        render();
+        chrome.runtime.sendMessage({ type: 'pinpick:cancel' }).catch(() => {});
+      } else {
+        setActive(false);
+      }
+    } else if (act === 'all') selectAllLoaded();
     else if (act === 'clear') clearTray();
-    else if (act === 'addpin') toggleCloseupPin();
+    else if (act === 'retry') {
+      const failed = [...state.tray.values()].filter((it) => it._err);
+      if (failed.length) download(failed);
+    } else if (act === 'addpin') toggleCloseupPin();
     else if (act === 'reveal' || act === 'folder') {
       chrome.runtime
         .sendMessage({
@@ -982,11 +1064,16 @@
         .catch(() => {});
     }
     else if (act === 'choosefolder' || act === 'reconnect') {
+      closeCPop();
       chrome.runtime.sendMessage({ type: 'pinpick:settings', section: act === 'reconnect' ? 'reconnect' : 'folder' }).catch(() => {});
     }
     else if (act === 'settings') {
       closeCPop();
       chrome.runtime.sendMessage({ type: 'pinpick:settings' }).catch(() => {});
+    }
+    else if (act === 'history') {
+      closeCPop();
+      chrome.runtime.sendMessage({ type: 'pinpick:open-history' }).catch(() => {});
     }
     else if (act === 'sounds') chrome.runtime.sendMessage({ type: 'pinpick:sounds' }).catch(() => {});
     else if (act === 'fullsong') {
@@ -1074,7 +1161,7 @@
     countEl.innerHTML = html;
   }
   // "3 picked", and which site they're from when it isn't this one.
-  const CHEV = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14l5-5 5 5"/></svg>';
+  const CHEV = '<svg aria-hidden="true" class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 14l5-5 5 5"/></svg>';
   function paintCount(n, on) {
     if (!n) {
       setStatus(`Select ${S.items}`);
@@ -1083,7 +1170,7 @@
     }
     const sites = [...new Set([...state.tray.values()].map(siteOf))];
     const from = sites.length > 1 ? `${sites.length} sites` : sites[0] !== S.id ? SITE_NAMES[sites[0]] || sites[0] : '';
-    setStatus(`<b>${n}</b>${on ? 'selected' : 'picked'}${from ? `<span class="from">${from}</span>` : ''}${CHEV}`, 'can');
+    setStatus(`<b>${n}</b> ${on ? 'selected' : 'picked'}${from ? `<span class="from">${from}</span>` : ''}${CHEV}`, 'can');
     countEl.title = "See your picks and where they're from";
   }
 
@@ -1094,13 +1181,23 @@
     const showTray = on || n > 0 || state.busy;
     const showFlash = !!flashTimer;
 
-    btn.start.hidden = on;
-    btn.done.hidden = !on;
+    btn.start.hidden = on || state.busy;
+    btn.done.hidden = !on && !state.busy;
+    btn.done.classList.toggle('stop', state.busy);
+    btn.done.textContent = state.busy ? (state.stopping ? 'Stopping…' : 'Stop') : 'Done';
+    btn.done.title = state.busy ? 'Stop downloading' : '';
+    btn.done.disabled = state.busy && state.stopping;
     sep1.hidden = !showTray && !showFlash;
     countEl.hidden = !showTray && !showFlash;
     sep2.hidden = !showTray;
     btn.all.hidden = !on || state.busy;
     btn.clear.hidden = !on || n === 0 || state.busy;
+    const failedCount = [...state.tray.values()].filter((it) => it._err).length;
+    btn.retry.hidden = state.busy || failedCount === 0;
+    if (!btn.retry.hidden) {
+      btn.retry.querySelector('.rtlabel').textContent = `Retry ${failedCount}`;
+      btn.retry.title = `Retry ${failedCount} failed ${failedCount > 1 ? 'downloads' : 'download'}`;
+    }
     btn.download.hidden = !showTray;
     btn.addpin.hidden = !pinPage || state.busy;
     btn.dest.hidden = !showTray;
@@ -1136,7 +1233,6 @@
     bar.classList.toggle('busy', state.busy);
     btn.download.classList.toggle('saving', state.busy);
     btn.download.disabled = n === 0 || state.busy;
-    btn.done.style.opacity = state.busy ? '.35' : '';
     if (!state.busy) dlLabel.textContent = n > 1 ? `Download ${n}` : 'Download';
     if (!state.busy && !flashTimer) {
       paintCount(n, on);
@@ -1152,15 +1248,15 @@
   function paintProgress() {
     const all = prog.total + prog.pinTotal;
     const p = all ? Math.min(1, (prog.done + prog.part + prog.pinDone) / all) : 0;
-    fill.style.width = `${Math.max(4, p * 100)}%`;
+    fill.style.transform = `scaleX(${Math.max(0.04, p)})`;
     ring.classList.toggle('spin', p === 0);
     ringVal.style.strokeDashoffset = String(50.27 * (1 - p));
     dlLabel.textContent = `${Math.round(p * 100)}%`;
     // Big files say how far along they are.
     const mb = (n) => Math.round(n / 1e6);
     const size = prog.size > 8e6 ? ` · ${mb(prog.got)}${prog.size > prog.got ? ` of ${mb(prog.size)}` : ''} MB` : '';
-    if (prog.done < prog.total) setStatus(`Saving <b>${Math.min(prog.done + 1, prog.total)}</b>of ${prog.total}${size}`);
-    else if (prog.pinDone < prog.pinTotal) setStatus(`To Pinterest <b>${prog.pinDone + 1}</b>of ${prog.pinTotal}`);
+    if (prog.done < prog.total) setStatus(`Saving <b>${Math.min(prog.done + 1, prog.total)}</b> of ${prog.total}${size}`);
+    else if (prog.pinDone < prog.pinTotal) setStatus(`To Pinterest <b>${prog.pinDone + 1}</b> of ${prog.pinTotal}`);
     else setStatus(`Finishing…`);
   }
 
@@ -1285,15 +1381,15 @@
   }
 
   const PIN_ICON =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></svg>';
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></svg>';
   const PLUS_ICON =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
   const OFF_ICON =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/></svg>';
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/></svg>';
   const LOCK_ICON =
-    '<svg class="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+    '<svg aria-hidden="true" class="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
   const TICK_ICON =
-    '<svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    '<svg aria-hidden="true" class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
   function paintPop() {
     const topic = currentTopic();
@@ -1376,14 +1472,19 @@
     await patchSettings(() => ({ [key]: value }));
   });
 
+  function closeAllPops(except) {
+    if (except !== pop) closePop();
+    if (except !== tpop) closeTPop();
+    if (except !== cpop) closeCPop();
+    if (except !== fpop) closeFPop();
+  }
+
   function popOpen() {
     return !pop.hidden;
   }
 
   function openPop() {
-    closeCPop();
-    closeTPop();
-    closeFPop();
+    closeAllPops(pop);
     hintEl.classList.remove('show');
     pop.hidden = false;
     btn.board.setAttribute('aria-expanded', 'true');
@@ -1448,33 +1549,56 @@
       }
     })
   );
-  // Clicks elsewhere in the bar close the list (clicks on the page are handled with tile picking).
+  // Clicks elsewhere in the bar close whichever popover is open (page clicks go through window capture).
   root.addEventListener('pointerdown', (e) => {
-    if (popOpen() && !e.composedPath().includes(pop) && !e.composedPath().includes(btn.board)) closePop();
-  });
-  window.addEventListener('pointerdown', (e) => {
-    if (popOpen() && !fromToolbar(e)) closePop();
+    const path = e.composedPath();
+    if (popOpen() && !path.includes(pop) && !path.includes(btn.board)) closePop();
+    if (tpopOpen() && !path.includes(tpop) && !path.includes(countEl)) closeTPop();
+    if (cpopOpen() && !path.includes(cpop) && !path.includes(btn.dest)) closeCPop();
+    if (fpopOpen() && !path.includes(fpop) && !path.includes(btn.fmt)) closeFPop();
   });
 
   // ---------------------------------------------------------------------------
   // Your picks: everything on the list, from every tab, by site and page
   // ---------------------------------------------------------------------------
+  const HISTORY_KEY = 'pinpickHistory';
+  let savedHistoryIds = new Set();
+  function loadHistoryIds(list) {
+    const ids = new Set();
+    for (const entry of Array.isArray(list) ? list : []) {
+      if (!entry) continue;
+      if (typeof entry === 'string') ids.add(entry);
+      else {
+        if (entry.id) ids.add(entry.id);
+        if (entry.itemId) ids.add(entry.itemId);
+        if (Array.isArray(entry.items)) {
+          for (const it of entry.items) {
+            if (it && it.id) ids.add(it.id);
+          }
+        }
+      }
+    }
+    savedHistoryIds = ids;
+    if (tpopOpen()) {
+      tShown = '';
+      paintTPop();
+    }
+  }
+
   const tpop = $('.tpop');
   const tList = $('.tlist');
   const tSites = $('.tsites');
   let tSite = ''; // show one site's picks, or '' for all
   let tShown = ''; // what's drawn now, so nothing flickers when nothing changed
-  const X_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-  const VID_ICON = '<svg class="vid" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg>';
+  const X_ICON = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  const VID_ICON = '<svg aria-hidden="true" class="vid" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg>';
 
   function tpopOpen() {
     return !tpop.hidden;
   }
   function openTPop() {
     if (!state.tray.size || state.busy || !countEl.classList.contains('can')) return;
-    closePop();
-    closeCPop();
-    closeFPop();
+    closeAllPops(tpop);
     hintEl.classList.remove('show');
     tSite = '';
     tShown = '';
@@ -1504,12 +1628,14 @@
   };
   function thumb(it) {
     const cell = document.createElement('div');
-    cell.className = 'tpick';
+    const wasSaved = !it._err && savedHistoryIds.has(it.id);
+    cell.className = `tpick${it._err ? ' failed' : ''}`;
     const a = document.createElement('a');
     const link = linkOf(it);
     if (link) Object.assign(a, { href: link, target: '_blank', rel: 'noreferrer' });
     const name = String(it.text || it.title || it.alt || S.item).split('\n')[0].slice(0, 90);
-    a.title = `${it.handle ? `@${it.handle}: ` : ''}${name}${link ? '\nOpen in a new tab' : ''}`;
+    const baseTitle = `${it.handle ? `@${it.handle}: ` : ''}${name}${wasSaved ? ' · Already saved before' : ''}${link ? '\nOpen in a new tab' : ''}`;
+    a.title = it._err ? `Failed: ${it._err}\n${baseTitle}` : baseTitle;
     const img = new Image();
     img.alt = name;
     const src = smallSrc(it);
@@ -1529,6 +1655,13 @@
     x.setAttribute('aria-label', `Remove ${name}`);
     x.addEventListener('click', () => dropPicks([it.id]));
     cell.append(a, x);
+    if (wasSaved) {
+      const tag = document.createElement('span');
+      tag.className = 'was-saved';
+      tag.setAttribute('aria-hidden', 'true');
+      tag.textContent = 'Saved';
+      x.before(tag);
+    }
     if (it.isVideo) x.insertAdjacentHTML('beforebegin', VID_ICON);
     return cell;
   }
@@ -1538,7 +1671,7 @@
     const count = new Map();
     all.forEach((it) => count.set(siteOf(it), (count.get(siteOf(it)) || 0) + 1));
     if (!count.has(tSite)) tSite = '';
-    const now = `${tSite}|${all.map((it) => it.id).join()}`;
+    const now = `${tSite}|${all.map((it) => `${it.id}:${it._err || ''}:${savedHistoryIds.has(it.id) ? 1 : 0}`).join()}`;
     if (now === tShown) return;
     tShown = now;
 
@@ -1593,9 +1726,6 @@
     );
     tList.scrollTop = top;
   }
-  root.addEventListener('pointerdown', (e) => {
-    if (tpopOpen() && !e.composedPath().includes(tpop) && !e.composedPath().includes(countEl)) closeTPop();
-  });
 
   // ---------------------------------------------------------------------------
   // Where picks go: a folder per search (the usual), or a collection the user named.
@@ -1621,7 +1751,7 @@
   let cRows = [];
   let cHi = -1;
   const FOLDER_ICON =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
   // layout -> [button, what it does]
   const LAYOUTS = {
     'search-date': ['Search + day', 'A folder per search and day'],
@@ -1632,7 +1762,8 @@
   const cPath = $('.cpath');
   const cLayouts = $('.layouts');
   const cPlaces = $('.places');
-  const cNote = $('.cnote');
+  const cNote = cpop.querySelector('.cnote');
+  const cSync = cpop.querySelector('.sync-link');
   let chosenFolder = { has: false }; // the folder picked in settings: { has, name, permission }
   const isCollection = () => destPrefs.layout === 'collection';
   const collectionName = () => String(destPrefs.collection || '').trim() || 'Collection';
@@ -1674,11 +1805,7 @@
     return !cpop.hidden;
   }
   function openCPop() {
-    closePop();
-    closeCPop();
-    closeFPop();
-    closeTPop();
-    closeFPop();
+    closeAllPops(cpop);
     hintEl.classList.remove('show');
     cpop.hidden = false;
     btn.dest.setAttribute('aria-expanded', 'true');
@@ -1724,16 +1851,24 @@
         : seg('choose', false, 'Choose a folder…', 'Pick any folder, like one in Pictures or iCloud Drive'));
     const needsOk = usesChosen() && chosenFolder.permission !== 'granted';
     cNote.classList.toggle('warn', needsOk);
+    const rootName = String(destPrefs.root || '').split('/').filter(Boolean).pop() || 'Pinterest Pins';
     cNote.textContent = needsOk
       ? 'Your browser wants your OK to use this folder again. Click it above. Until then, picks go to Downloads.'
       : usesChosen()
         ? "Browsers can't open a folder you chose. For Show in Finder, switch to Downloads."
-        : 'Show in Finder works after every download.';
+        : !chosenFolder.has && destPrefs.collections.length > 0
+          ? `Show in Finder works after every download. Choose your ${rootName} folder once to also list its existing folders above.`
+          : 'Show in Finder works after every download.';
+    if (cSync) cSync.hidden = !chosenFolder.needsFolderSync;
 
     const q = cFind.value.trim();
     const cur = isCollection() ? collectionName() : '';
     const recent = [];
     const onDisk = chosenFolder.folders || null;
+    const savedNames = new Set(
+      [destPrefs.collection, ...destPrefs.collections].map((c) => String(c || '').trim().toLowerCase()).filter(Boolean)
+    );
+    const onDiskSet = onDisk ? new Set(onDisk.map((f) => f.toLowerCase())) : null;
     [destPrefs.collection, ...destPrefs.collections].forEach((c) => {
       let n = String(c || '').trim();
       // When Pinpick can see your folders, spell it as on disk, and leave out ones you've since removed.
@@ -1744,13 +1879,21 @@
     });
     [...(onDisk || [])].sort((a, b) => a.localeCompare(b)).forEach((f) => recent.includes(f) || recent.push(f));
     cRows = [];
-    const row = (name, icon, label) => {
+    const row = (name, icon, label, isNew = false) => {
       cRows.push(name);
       const i = cRows.length - 1;
-      return `<button class="row coll${i === cHi ? ' hi' : ''}" data-row="${i}" role="option"><span class="thumb">${icon}</span><span class="name">${label}</span>${name.toLowerCase() === cur.toLowerCase() ? TICK_ICON : ''}</button>`;
+      const low = name.toLowerCase();
+      const isCur = !!cur && low === cur.toLowerCase();
+      const canRemove = !isNew && !isCur && savedNames.has(low) && (!onDiskSet || !onDiskSet.has(low));
+      const trail = isCur
+        ? TICK_ICON
+        : canRemove
+          ? `<button type="button" class="rm-coll" aria-label="Remove ${escHtml(name)} from list" title="Remove from list (doesn’t delete the folder on disk)">${X_ICON}</button>`
+          : '';
+      return `<div class="row coll${i === cHi ? ' hi' : ''}" data-row="${i}" role="option" aria-selected="${isCur}" tabindex="0"><span class="thumb">${icon}</span><span class="name">${label}</span>${trail}</div>`;
     };
     let html = '';
-    if (q && !recent.some((c) => c.toLowerCase() === q.toLowerCase())) html += row(q, PLUS_ICON, `New collection “${escHtml(q)}”`);
+    if (q && !recent.some((c) => c.toLowerCase() === q.toLowerCase())) html += row(q, PLUS_ICON, `New collection “${escHtml(q)}”`, true);
     html += recent.filter((c) => c.toLowerCase().includes(q.toLowerCase())).map((c) => row(c, FOLDER_ICON, escHtml(c))).join('');
     cList.innerHTML = html || `<div class="cnote">Type a name to gather picks from any search into one folder, like an offline board.</div>`;
   }
@@ -1783,6 +1926,21 @@
     }));
     if (ok) flash(`Collecting into <b>${escHtml(name)}</b>`, 'ok', 2200);
   }
+  async function removeCollection(raw) {
+    const name = String(raw || '').trim();
+    if (!name) return;
+    const low = name.toLowerCase();
+    cHi = -1;
+    await patchSettings((st) => {
+      const collections = (st.collections || []).filter((c) => String(c || '').trim().toLowerCase() !== low);
+      const sameCur = String(st.collection || '').trim().toLowerCase() === low;
+      return {
+        collections,
+        ...(sameCur ? { collection: '', ...(st.layout === 'collection' ? { layout: st.prevLayout || 'search-date' } : {}) } : {}),
+      };
+    });
+  }
+
   // Sorting and location change in place: the menu stays open and its path line shows the result.
   cLayouts.addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -1797,6 +1955,13 @@
     if (key === 'chosen' && chosenFolder.permission !== 'granted') runAct('reconnect');
   });
   cList.addEventListener('click', (e) => {
+    const rm = e.target.closest('.rm-coll');
+    if (rm) {
+      e.stopPropagation();
+      const rowEl = rm.closest('.row');
+      if (rowEl) removeCollection(cRows[Number(rowEl.dataset.row)]);
+      return;
+    }
     const b = e.target.closest('.row');
     if (b) pickCollection(cRows[Number(b.dataset.row)]);
   });
@@ -1818,7 +1983,12 @@
         cHi = (cHi + (e.key === 'ArrowDown' ? 1 : -1) + cRows.length) % cRows.length;
         paintCPop();
         cList.querySelector('.row.hi')?.scrollIntoView({ block: 'nearest' });
-      } else if (e.key === 'Enter') {
+      } else if (e.key === 'Enter' || (e.key === ' ' && e.target.classList.contains('coll'))) {
+        if (e.target.classList.contains('coll')) {
+          e.preventDefault();
+          pickCollection(cRows[Number(e.target.dataset.row)]);
+          return;
+        }
         if (e.target !== cFind) return; // a focused button handles its own Enter
         e.preventDefault();
         if (cHi >= 0) pickCollection(cRows[cHi]);
@@ -1826,10 +1996,6 @@
       }
     })
   );
-  root.addEventListener('pointerdown', (e) => {
-    if (cpopOpen() && !e.composedPath().includes(cpop) && !e.composedPath().includes(btn.dest)) closeCPop();
-  });
-
   // YouTube: MP4 or MP3, and how good. The choice is saved as a setting, so it is kept next time.
   const fpop = $('.fpop');
   const fFmts = $('.fmts');
@@ -1894,9 +2060,7 @@
     fAudio.hidden = fmt !== 'mp3';
   }
   function openFPop() {
-    closePop();
-    closeCPop();
-    closeTPop();
+    closeAllPops(fpop);
     hintEl.classList.remove('show');
     fpop.hidden = false;
     btn.fmt.setAttribute('aria-expanded', 'true');
@@ -1919,12 +2083,6 @@
     const b = e.target.closest('button');
     if (b && b.dataset.q) patchSettings(() => ({ ytAudioQuality: b.dataset.q }));
   });
-  root.addEventListener('pointerdown', (e) => {
-    if (fpopOpen() && !e.composedPath().includes(fpop) && !e.composedPath().includes(btn.fmt)) closeFPop();
-  });
-  window.addEventListener('pointerdown', (e) => {
-    if (fpopOpen() && !fromToolbar(e)) closeFPop();
-  });
   ['keydown', 'keyup', 'keypress'].forEach((type) =>
     fpop.addEventListener(type, (e) => {
       e.stopPropagation(); // keep the site's shortcuts out of the menu
@@ -1936,18 +2094,24 @@
     })
   );
 
+  let historySeen = false;
   try {
-    chrome.storage.local.get([CHOICE_KEY, 'pinpickSettings']).then((r) => {
+    chrome.storage.local.get([CHOICE_KEY, 'pinpickSettings', HISTORY_KEY]).then((r) => {
       choices = r[CHOICE_KEY] || {};
       const st = r.pinpickSettings || {};
       boardPrefs = { boardSecret: st.boardSecret !== false, boardAuto: st.boardAuto === true };
       setDestPrefs(st);
+      if (!historySeen) loadHistoryIds(r[HISTORY_KEY]);
       render();
       loadChosenFolder();
     });
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area !== 'local') return;
       if (ch[CHOICE_KEY]) choices = ch[CHOICE_KEY].newValue || {};
+      if (ch[HISTORY_KEY]) {
+        historySeen = true;
+        loadHistoryIds(ch[HISTORY_KEY].newValue);
+      }
       if (ch.pinpickSettings) {
         const st = ch.pinpickSettings.newValue || {};
         boardPrefs = { boardSecret: st.boardSecret !== false, boardAuto: st.boardAuto === true };
@@ -1985,7 +2149,9 @@
       }
     };
     for (let i = 0; i < items.length; i++) {
+      if (state.stopping) break;
       if (i) await sleep(1100 + Math.random() * 900);
+      if (state.stopping) break;
       try {
         await attempt(items[i]);
       } catch (err) {
@@ -2029,17 +2195,20 @@
   async function download(only) {
     const items = only || [...state.tray.values()];
     if (!items.length || state.busy) return;
+    items.forEach((it) => {
+      if (it._err) delete it._err;
+      const inTray = state.tray.get(it.id);
+      if (inTray && inTray._err) delete inTray._err;
+    });
     const topic = currentTopic();
     const choice = canBoards() ? choiceFor(topic) : null;
     // Only real pins can be saved to a board, and not twice to the same one.
     const pinItems = choice
       ? items.filter((it) => /^\d+$/.test(String(it.pinId || '')) && !(choice.id && it.savedTo === choice.id))
       : [];
-    closePop();
-    closeCPop();
-    closeFPop();
-    closeTPop();
+    closeAllPops();
     state.busy = true;
+    state.stopping = false;
     clearTimeout(flashTimer);
     flashTimer = null;
     countEl.title = '';
@@ -2064,6 +2233,7 @@
     }
     const pins = await toBoard;
     state.busy = false;
+    state.stopping = false;
     prog.pinTotal = 0;
 
     let pinNote = '';
@@ -2089,17 +2259,29 @@
 
     try {
       if (!res || !res.ok) throw new Error((res && res.error) || 'No response');
-      // Remove what was saved (keep anything picked in another tab meanwhile).
-      items.forEach((it) => state.tray.delete(it.id));
+      // Remove only what saved (keeping failed, cancelled, or newly picked items in the tray).
+      if (Array.isArray(res.savedIds)) {
+        res.savedIds.forEach((id) => state.tray.delete(id));
+      } else if (!res.failed && !res.cancelled) {
+        items.forEach((it) => state.tray.delete(it.id));
+      }
+      (Array.isArray(res.failedIds) ? res.failedIds : []).forEach((id) => {
+        const it = state.tray.get(id);
+        if (it) it._err = (res.errors && res.errors[id]) || res.error || 'Could not save';
+      });
       loadTray([...state.tray.values()]);
       persist();
 
-      fill.style.width = '100%';
-      bar.classList.add('finished');
-      setTimeout(() => {
-        bar.classList.remove('finished');
-        fill.style.width = '0';
-      }, 1600);
+      if (res.cancelled) {
+        fill.style.transform = 'scaleX(0)';
+      } else {
+        fill.style.transform = 'scaleX(1)';
+        bar.classList.add('finished');
+        setTimeout(() => {
+          bar.classList.remove('finished');
+          fill.style.transform = 'scaleX(0)';
+        }, 1600);
+      }
 
       const k = res.kinds || {};
       const extras = [];
@@ -2110,7 +2292,10 @@
       const detail = extras.length ? ` · ${extras.join(', ')}` : '';
       // Keep the message and Show in Finder up for the same time, so nothing shifts under the cursor.
       const hold = res.saved ? 10000 : 6000;
-      if (res.failed) {
+      if (res.cancelled) {
+        const stopped = res.saved ? `Stopped · Saved ${res.saved}${detail}` : 'Stopped';
+        flash(`${stopped}${res.failed ? ` · ${res.failed} failed` : ''}${pinNote}`, 'warn', hold);
+      } else if (res.failed) {
         flash(`Saved ${res.saved}${detail} · ${res.failed} failed${pinNote}`, 'warn', hold);
         if (res.error) countEl.title = res.error;
       } else if (k.still) flash(`Saved ${res.saved}${detail} · ${k.still} as still${pinNote}`, 'warn', hold);
@@ -2137,7 +2322,7 @@
       else if (res.saved && lastSavedId != null) showReveal(hold);
       if (res.fullSong) showFullSong(res.fullSong, hold);
     } catch (err) {
-      fill.style.width = '0';
+      fill.style.transform = 'scaleX(0)';
       console.warn('Pinpick:', err);
       persist(); // keeps which picks already reached the board, so a retry doesn't save them twice
       const msg = /context invalidated/i.test(String(err)) ? 'Pinpick updated: reload the page' : 'Download failed';

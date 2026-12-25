@@ -1,4 +1,4 @@
-// Pinpick settings page: folder name and subfolder layout, stored in chrome.storage.local.
+// Pinpick settings page: folder name, collections, sites and subfolder layout, stored in chrome.storage.local.
 const DEFAULTS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', rootYouTube: 'YouTube', soundFiles: true, layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false, ytFormat: 'mp4', ytVideoQuality: 'max', ytAudioQuality: '320' };
 const $ = (id) => document.getElementById(id);
 const rootInput = $('root');
@@ -40,6 +40,118 @@ const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>':
 let flat = false; // this browser drops folders (learned from the last download)
 let kept = { has: false }; // a folder picked with "Choose a folder…"
 let chosen = { has: false }; // the same, while picks go there (not while Downloads is in use)
+let linkedFolders = null; // existing subfolders inside a granted linked folder, or null
+let linkedFolderName = '';
+
+const FOLDER_SVG =
+  '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5a2 2 0 0 1 2-2h3.2l1.6 1.8H15a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7.8Z"/></svg>';
+
+function selectCollection(name) {
+  if (settings.layout !== 'collection') settings.prevLayout = settings.layout;
+  settings.layout = 'collection';
+  settings.collection = name;
+  render();
+  save();
+}
+
+function removeCollection(name) {
+  const target = name.toLowerCase();
+  settings.collections = (settings.collections || []).filter((c) => String(c || '').trim().toLowerCase() !== target);
+  if (String(settings.collection || '').trim().toLowerCase() === target) {
+    settings.collection = '';
+    if (settings.layout === 'collection') settings.layout = settings.prevLayout || 'search-date';
+  }
+  render();
+  save();
+}
+
+function renderCollections() {
+  const listEl = $('collectionsList');
+  const emptyEl = $('collectionsEmpty');
+  const countEl = $('collectionsCount');
+  const activeName = settings.layout === 'collection' ? String(settings.collection || '').trim().toLowerCase() : '';
+  const items = (settings.collections || []).map((c) => String(c || '').trim()).filter(Boolean);
+
+  countEl.hidden = !items.length;
+  if (items.length) countEl.textContent = `${items.length} saved`;
+  emptyEl.hidden = items.length > 0;
+  listEl.hidden = items.length === 0;
+
+  if (items.length) {
+    const frag = document.createDocumentFragment();
+    for (const name of items) {
+      const chip = document.createElement('div');
+      chip.className = 'col-chip' + (activeName && activeName === name.toLowerCase() ? ' active' : '');
+
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.className = 'col-name';
+      pick.innerHTML = FOLDER_SVG;
+      const label = document.createElement('span');
+      label.textContent = name;
+      pick.append(label);
+      pick.title = `Collect into “${name}”`;
+      pick.addEventListener('click', () => selectCollection(name));
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'col-del';
+      del.textContent = '×';
+      del.setAttribute('aria-label', `Remove ${name}`);
+      del.title = `Remove “${name}”`;
+      del.addEventListener('click', () => removeCollection(name));
+
+      chip.append(pick, del);
+      frag.append(chip);
+    }
+    listEl.replaceChildren(frag);
+  } else {
+    listEl.replaceChildren();
+  }
+
+  // Existing folders from a linked folder handle (when granted), or a concise tip to link one.
+  const wrap = $('syncedFoldersWrap');
+  const tip = $('syncedFoldersTip');
+  if (Array.isArray(linkedFolders)) {
+    tip.hidden = true;
+    wrap.hidden = false;
+    const sorted = linkedFolders.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    const where = linkedFolderName ? `“${linkedFolderName}”` : 'your linked folder';
+    $('syncedFoldersHead').textContent = sorted.length
+      ? `Synced folders in ${where} (${sorted.length})`
+      : `No subfolders in ${where} yet — folders you create there appear automatically under Or collect into.`;
+    const sList = $('syncedFoldersList');
+    sList.hidden = !sorted.length;
+    if (sorted.length) {
+      const frag = document.createDocumentFragment();
+      for (const folder of sorted) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'folder-chip' + (activeName && activeName === folder.name.toLowerCase() ? ' active' : '');
+        btn.innerHTML = FOLDER_SVG;
+        const text = document.createElement('span');
+        text.textContent = folder.name;
+        btn.append(text);
+        if (folder.top > 0) {
+          const top = document.createElement('span');
+          top.className = 'top';
+          top.textContent = String(folder.top);
+          top.title = `Highest file number: ${folder.top}`;
+          btn.append(top);
+        }
+        btn.title = `Collect into “${folder.name}”`;
+        btn.addEventListener('click', () => selectCollection(folder.name));
+        frag.append(btn);
+      }
+      sList.replaceChildren(frag);
+    } else {
+      sList.replaceChildren();
+    }
+  } else {
+    wrap.hidden = true;
+    tip.hidden = false;
+  }
+}
 
 function render() {
   const sub = subfolder(settings.layout);
@@ -82,6 +194,7 @@ function render() {
   document.querySelectorAll('input[name=ytAudioQuality]').forEach((r) => (r.checked = r.value === (settings.ytAudioQuality || '320')));
   $('ytVideoQualityRow').hidden = (settings.ytFormat || 'mp4') !== 'mp4';
   $('ytAudioQualityRow').hidden = (settings.ytFormat || 'mp4') !== 'mp3';
+  renderCollections();
 }
 
 // Each site's switch is the browser's own permission for it, so it's always true to what Pinpick can do.
@@ -183,12 +296,21 @@ $('collection').addEventListener('blur', () => {
   if (!name) return;
   settings.collection = name;
   settings.collections = [name, ...(settings.collections || []).filter((c) => c.toLowerCase() !== name.toLowerCase())].slice(0, 12);
+  renderCollections();
   save();
 });
 chrome.storage.onChanged.addListener((ch, area) => {
-  if (area !== 'local' || !ch.pinpickSettings) return;
-  settings = { ...DEFAULTS, ...(ch.pinpickSettings.newValue || {}) };
-  refreshChosen(); // changed from Pinpick's bar
+  if (area !== 'local') return;
+  if (ch.pinpickSettings) {
+    settings = { ...DEFAULTS, ...(ch.pinpickSettings.newValue || {}) };
+    if (document.activeElement !== rootInput) rootInput.value = settings.root;
+    for (const { key, root } of SITES) {
+      const inp = $(`root${key}`);
+      if (document.activeElement !== inp) inp.value = settings[root];
+    }
+    refreshChosen(); // changed from Pinpick's bar
+  }
+  if (ch.pinpickLog) renderLog(ch.pinpickLog.newValue);
 });
 ['boardSecret', 'boardAuto', 'soundFiles'].forEach((key) =>
   $(key).addEventListener('change', () => {
@@ -206,21 +328,79 @@ chrome.storage.onChanged.addListener((ch, area) => {
     })
   )
 );
-$('open').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'pinpick:reveal', downloadId: null, from: 'folder' }));
+$('open').addEventListener('click', () => {
+  showFolderError('');
+  chrome.runtime.sendMessage({ type: 'pinpick:reveal', downloadId: null, from: 'folder' });
+});
+
+// ---- Sidebar section jump & active highlight ----
+const secLinks = [...document.querySelectorAll('.sec-nav a')];
+function setActiveSec(hash) {
+  secLinks.forEach((a) => {
+    if (a.getAttribute('href') === hash) a.setAttribute('aria-current', 'true');
+    else a.removeAttribute('aria-current');
+  });
+}
+secLinks.forEach((a) => {
+  a.addEventListener('click', (e) => {
+    const href = a.getAttribute('href');
+    setActiveSec(href);
+    // If #nameCard is hidden (chosen folder active), scroll to the first visible site folder card.
+    if (href === '#nameCard' && $('nameCard').hidden) {
+      const fallback = ['nameCardX', 'nameCardInstagram', 'nameCardYouTube', 'boardsCard'].map($).find((el) => el && !el.hidden);
+      if (fallback) {
+        e.preventDefault();
+        fallback.scrollIntoView({ block: 'start' });
+      }
+    }
+  });
+});
+if (typeof IntersectionObserver !== 'undefined') {
+  const secTargets = [
+    { el: $('folderCard'), hash: '#folderCard' },
+    { el: $('sortCard'), hash: '#folderCard' },
+    { el: $('collectionsCard'), hash: '#collectionsCard' },
+    { el: $('sitesCard'), hash: '#sitesCard' },
+    { el: $('nameCard'), hash: '#nameCard' },
+    { el: $('nameCardX'), hash: '#nameCard' },
+    { el: $('nameCardInstagram'), hash: '#nameCard' },
+    { el: $('nameCardYouTube'), hash: '#nameCard' },
+    { el: $('boardsCard'), hash: '#nameCard' },
+    { el: $('backupCard'), hash: '#backupCard' },
+    { el: $('helpCard'), hash: '#backupCard' },
+    { el: $('diagCard'), hash: '#diagCard' },
+  ].filter((t) => t.el);
+  const io = new IntersectionObserver(
+    (entries) => {
+      const hit = entries.find((entry) => entry.isIntersecting);
+      if (!hit) return;
+      const match = secTargets.find((t) => t.el === hit.target);
+      if (match) setActiveSec(match.hash);
+    },
+    { rootMargin: '-18% 0px -68% 0px', threshold: 0 }
+  );
+  secTargets.forEach((t) => io.observe(t.el));
+}
 
 // ---- Backup & transfer (Export / Import between browsers) ----
 function showBackupNote(text) {
   $('backupNote').textContent = text;
   $('backupNote').hidden = !text;
 }
+const toMs = (at) => {
+  if (typeof at === 'number' && Number.isFinite(at)) return at;
+  const n = Date.parse(at);
+  return Number.isFinite(n) ? n : 0;
+};
 $('exportBackup').addEventListener('click', async () => {
-  const keys = ['pinpickSettings', 'pinpickSounds', 'pinpickTops', 'pinpickBoardChoice'];
+  const keys = ['pinpickSettings', 'pinpickSounds', 'pinpickHistory', 'pinpickTops', 'pinpickBoardChoice'];
   const data = await chrome.storage.local.get(keys);
   const payload = {
     pinpickBackup: 1,
     exportedAt: new Date().toISOString(),
     pinpickSettings: data.pinpickSettings || settings,
     pinpickSounds: data.pinpickSounds || [],
+    pinpickHistory: data.pinpickHistory || [],
     pinpickTops: data.pinpickTops || {},
     pinpickBoardChoice: data.pinpickBoardChoice || {},
   };
@@ -228,7 +408,9 @@ $('exportBackup').addEventListener('click', async () => {
   const a = Object.assign(document.createElement('a'), { download: `pinpick-backup-${today}.json`, href: URL.createObjectURL(blob) });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  showBackupNote(`Exported ${payload.pinpickSounds.length} sounds and ${(payload.pinpickSettings.collections || []).length} collections.`);
+  showBackupNote(
+    `Exported ${payload.pinpickSounds.length} sounds, ${payload.pinpickHistory.length} recent saves and ${(payload.pinpickSettings.collections || []).length} collections.`
+  );
 });
 $('importBackup').addEventListener('click', () => {
   $('importFile').value = '';
@@ -244,11 +426,11 @@ $('importFile').addEventListener('change', async () => {
     showBackupNote("That file couldn't be read as a Pinpick backup.");
     return;
   }
-  if (!data || typeof data !== 'object' || (!data.pinpickBackup && !data.pinpickSounds && !data.pinpickSettings)) {
+  if (!data || typeof data !== 'object' || (!data.pinpickBackup && !data.pinpickSounds && !data.pinpickSettings && !data.pinpickHistory)) {
     showBackupNote("That doesn't look like a Pinpick backup file.");
     return;
   }
-  const cur = await chrome.storage.local.get(['pinpickSettings', 'pinpickSounds', 'pinpickTops', 'pinpickBoardChoice']);
+  const cur = await chrome.storage.local.get(['pinpickSettings', 'pinpickSounds', 'pinpickHistory', 'pinpickTops', 'pinpickBoardChoice']);
   const curSettings = { ...DEFAULTS, ...(cur.pinpickSettings || {}) };
   const inSettings = data.pinpickSettings && typeof data.pinpickSettings === 'object' ? data.pinpickSettings : {};
   const seenCol = new Set();
@@ -282,6 +464,15 @@ $('importFile').addEventListener('change', async () => {
   }
   const nextSounds = [...byId.values()].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0)).slice(0, 1000);
 
+  // Merge recent saves history deduplicating by id|at, newest first, capped at 250 entries.
+  const histByKey = new Map();
+  for (const item of [...(Array.isArray(cur.pinpickHistory) ? cur.pinpickHistory : []), ...(Array.isArray(data.pinpickHistory) ? data.pinpickHistory : [])]) {
+    if (!item || typeof item !== 'object') continue;
+    const key = `${item.id || ''}|${item.at || ''}`;
+    if (!histByKey.has(key)) histByKey.set(key, item);
+  }
+  const nextHistory = [...histByKey.values()].sort((a, b) => toMs(b.at) - toMs(a.at)).slice(0, 250);
+
   // Merge folder counters taking the higher number so numbering never collides.
   const nextTops = { ...(cur.pinpickTops || {}) };
   for (const [k, v] of Object.entries(data.pinpickTops || {})) {
@@ -295,6 +486,7 @@ $('importFile').addEventListener('change', async () => {
   await chrome.storage.local.set({
     pinpickSettings: nextSettings,
     pinpickSounds: nextSounds,
+    pinpickHistory: nextHistory,
     pinpickTops: nextTops,
     pinpickBoardChoice: nextBoards,
   });
@@ -302,21 +494,33 @@ $('importFile').addEventListener('change', async () => {
   rootInput.value = settings.root;
   for (const { key, root } of SITES) $(`root${key}`).value = settings[root];
   await refreshChosen();
-  showBackupNote(`Imported ${nextSounds.length} sounds, ${collections.length} collections and ${Object.keys(nextTops).length} folder counters ✓`);
+  showBackupNote(
+    `Imported ${nextSounds.length} sounds, ${nextHistory.length} recent saves, ${collections.length} collections and ${Object.keys(nextTops).length} folder counters ✓`
+  );
 });
 
+function showFolderError(text) {
+  const box = $('folderError');
+  box.textContent = text;
+  box.hidden = !text;
+}
+
 async function refreshChosen() {
-  kept = await PinpickFolder.status();
+  const rawKept = await PinpickFolder.status();
+  kept = rawKept;
   // The chosen folder can turn out to be the one in Downloads: one place, so show one.
   const { pinpickSame, pinpickFlat } = await chrome.storage.local.get(['pinpickSame', 'pinpickFlat']);
   if (pinpickSame && !pinpickFlat && pinpickSame === rootPath(settings.root)) kept = { has: false };
   chosen = settings.place === 'downloads' ? { has: false } : kept;
+  linkedFolderName = rawKept.has ? rawKept.name : '';
+  linkedFolders = rawKept.has && rawKept.permission === 'granted' ? await PinpickFolder.folders().catch(() => null) : null;
   render();
   refreshSites();
 }
 $('choose').addEventListener('click', async () => {
+  showFolderError('');
   if (!window.showDirectoryPicker) {
-    alert("This browser can't let extensions pick a folder. Pinpick will keep saving to Downloads.");
+    showFolderError("This browser can't let extensions pick a folder. Pinpick will keep saving to Downloads.");
     return;
   }
   let handle;
@@ -324,7 +528,7 @@ $('choose').addEventListener('click', async () => {
     handle = await window.showDirectoryPicker({ id: 'pinpick-folder', mode: 'readwrite', startIn: 'downloads' });
   } catch (err) {
     if (err && err.name === 'AbortError') return; // closed the picker
-    alert(`That folder can't be used (${err && err.message}). Try a folder inside it, or make a new one like “Pinterest Pins”.`);
+    showFolderError(`That folder can't be used (${err && err.message}). Try a folder inside it, or make a new one like “Pinterest Pins”.`);
     return;
   }
   await PinpickFolder.set(handle);
@@ -334,19 +538,121 @@ $('choose').addEventListener('click', async () => {
   save();
 });
 $('useDownloads').addEventListener('click', async () => {
+  showFolderError('');
   settings.place = 'downloads'; // the chosen folder is kept, so going back is one click
   await refreshChosen();
   save();
 });
 $('useChosen').addEventListener('click', async () => {
+  showFolderError('');
   settings.place = 'chosen';
   await refreshChosen();
   save();
 });
 $('allow').addEventListener('click', async () => {
+  showFolderError('');
   const handle = await PinpickFolder.get().catch(() => null);
   if (handle) await handle.requestPermission({ mode: 'readwrite' }).catch(() => {});
   await refreshChosen();
+});
+
+// ---- Activity log & diagnostics ----
+let logEntries = [];
+let diagTimer = null;
+
+function flashDiag(text) {
+  const el = $('diagStatus');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(diagTimer);
+  diagTimer = setTimeout(() => el.classList.remove('show'), 1600);
+}
+
+function formatLogTime(at) {
+  const ms = toMs(at);
+  if (!ms) return String(at || '');
+  const d = new Date(ms);
+  const pad = (x) => String(x).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatDetail(detail) {
+  if (detail == null || detail === '') return '';
+  if (typeof detail === 'string') return detail;
+  try {
+    return JSON.stringify(detail);
+  } catch (_) {
+    return String(detail);
+  }
+}
+
+function renderLog(raw) {
+  logEntries = Array.isArray(raw) ? raw.slice(-30) : [];
+  $('diagCount').textContent = logEntries.length ? `(${logEntries.length})` : '';
+  const list = $('diagList');
+  if (!logEntries.length) {
+    const empty = document.createElement('div');
+    empty.className = 'diag-empty';
+    empty.textContent = 'No recent activity yet.';
+    list.replaceChildren(empty);
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const entry of logEntries.slice().reverse()) {
+    const row = document.createElement('div');
+    row.className = 'diag-row';
+    const time = document.createElement('span');
+    time.className = 'diag-time';
+    time.textContent = formatLogTime(entry && entry.at);
+    if (entry && entry.at) time.title = String(entry.at);
+    const ev = document.createElement('span');
+    ev.className = 'diag-ev';
+    ev.textContent = String((entry && entry.event) || 'event');
+    row.append(time, ev);
+    const detailText = formatDetail(entry && entry.detail);
+    if (detailText) {
+      const det = document.createElement('span');
+      det.className = 'diag-detail';
+      det.textContent = detailText;
+      row.append(det);
+    }
+    frag.append(row);
+  }
+  list.replaceChildren(frag);
+}
+
+$('copyDiag').addEventListener('click', async () => {
+  const sites = { pinterest: true };
+  for (const { key, origins } of SITES) {
+    sites[key.toLowerCase()] = await chrome.permissions.contains({ origins }).catch(() => false);
+  }
+  const diag = {
+    version: chrome.runtime.getManifest().version,
+    generatedAt: new Date().toISOString(),
+    sites,
+    settings: {
+      layout: settings.layout,
+      place: chosen.has ? 'chosen' : 'downloads',
+      flat,
+      soundFiles: settings.soundFiles !== false,
+      ytFormat: settings.ytFormat || 'mp4',
+      ytVideoQuality: settings.ytVideoQuality || 'max',
+      ytAudioQuality: settings.ytAudioQuality || '320',
+    },
+    log: logEntries,
+  };
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(diag, null, 2));
+    flashDiag('Copied ✓');
+  } catch (_) {
+    flashDiag("Couldn't copy");
+  }
+});
+
+$('clearLog').addEventListener('click', async () => {
+  await chrome.storage.local.set({ pinpickLog: [] });
+  renderLog([]);
+  flashDiag('Cleared');
 });
 // Arriving from Pinpick's toolbar (Choose a folder / Reconnect folder): point at the card.
 function highlight(section = location.hash.slice(1)) {
@@ -367,12 +673,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 window.addEventListener('focus', refreshChosen);
 
 (async () => {
-  const { pinpickSettings } = await chrome.storage.local.get('pinpickSettings');
+  const { pinpickSettings, pinpickFlat, pinpickLog } = await chrome.storage.local.get(['pinpickSettings', 'pinpickFlat', 'pinpickLog']);
   settings = { ...DEFAULTS, ...(pinpickSettings || {}) };
-  flat = (await chrome.storage.local.get('pinpickFlat')).pinpickFlat === true;
+  flat = pinpickFlat === true;
   rootInput.value = settings.root;
   for (const { key, root } of SITES) $(`root${key}`).value = settings[root];
   $('welcome').hidden = !/[?&]welcome/.test(location.search) && !!pinpickSettings;
+  renderLog(pinpickLog);
   await refreshChosen();
   highlight();
   // Show the real download folder if Pinpick has saved something before.

@@ -8,10 +8,11 @@ A Chromium extension (Manifest V3) for collecting visual references. You select 
 
 The owner is a designer who gathers inspiration across many tabs at once. So speed, polish and always knowing where something came from matter more than options.
 
-## Where things stand (23 December 2026)
+## Where things stand (25 December 2026)
 
-- `main` is **1.18.5**, which is also the latest GitHub release.
-- It adds the YouTube downloader (MP4 up to 4K or MP3 up to 320 kbps with ID3 tags and cover art, parallel Range chunking, and automatic player client fallback), the Instagram → YouTube full-song MP3 workflow on the Sounds page (inline **Get MP3** drawer, batch **Get missing MP3s**, sorting/grouping by folder or source, **Needs MP3** filter, and searchable **Vibe** notes), **Backup & transfer** in Settings, and Dia/Instagram UI fixes.
+- `main` is **1.19.1**, which is also the latest GitHub release.
+- It adds **Stop & Retry** cancellable downloads (`AbortController` across `background.js`/`offscreen.js`, failed picks kept in tray with **Retry**), the **Recent saves** source history page (`history.html`/`history.js`, last 250 saves, duplicate badges in **Your picks**, included in Backup & transfer), the **Obsidian + Luminous Cobalt** studio redesign across Sounds, Recent saves, and Settings (sticky left sidebar, underline tabs, sculpted cards, SetRush-style Site toggles), **Paste YouTube URL** MP3 drawer, **Vibe** tag presets and filter pills, **Collections** cleanup and live Finder folder sync (`Sync Finder folders`), inline folder error notices, collapsible **Activity log & diagnostics**, GPU-composited `scaleX` progress fill, `prefers-reduced-motion` support, unified `Esc`/focus popover handling, and a 550 MB 4K offscreen mux guard.
+- Previous release **1.18.5** added the YouTube downloader (MP4 up to 4K or MP3 up to 320 kbps with ID3 tags and cover art), Instagram → YouTube full-song MP3 workflow, **Backup & transfer**, and Dia/Instagram UI fixes.
 - The rest of this guide describes 1.17.0.
 
 Update this section whenever a version ships or a branch changes.

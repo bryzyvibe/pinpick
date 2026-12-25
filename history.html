@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pinpick recent saves</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f5f8;
+    --rail: #eceef3;
+    --card: #ffffff;
+    --card-hover: #f9fafd;
+    --ink: #11131a;
+    --dim: #5d6577;
+    --muted: #8a92a4;
+    --line: rgba(15, 23, 42, 0.08);
+    --line-strong: rgba(15, 23, 42, 0.14);
+    --blue: #2563EB;
+    --blue-hi: #3B82F6;
+    --blue-soft: rgba(37, 99, 235, 0.11);
+    --blue-glow: rgba(37, 99, 235, 0.24);
+    --field: rgba(15, 23, 42, 0.045);
+    --field-hover: rgba(15, 23, 42, 0.08);
+    --red: #DC2626;
+    --red-hover: #B91C1C;
+    --red-soft: rgba(220, 38, 38, 0.11);
+    --pin: #E60023;
+    --ig: #E1306C;
+    --yt: #FF0000;
+    --x: #11131a;
+    --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --card-shadow-hover: 0 6px 20px rgba(37, 99, 235, 0.09), 0 1px 2px rgba(15, 23, 42, 0.04);
+    --badge-bg: linear-gradient(180deg, #ffffff 0%, #f1f4fa 100%);
+    --badge-shadow: 0 2px 10px rgba(37, 99, 235, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #090a0f;
+      --rail: #0c0e14;
+      --card: #11131b;
+      --card-hover: #151823;
+      --ink: #f3f5f9;
+      --dim: #8b93a7;
+      --muted: #5c6478;
+      --line: rgba(255, 255, 255, 0.07);
+      --line-strong: rgba(255, 255, 255, 0.13);
+      --blue: #2F74FF;
+      --blue-hi: #4B8BFF;
+      --blue-soft: rgba(47, 116, 255, 0.16);
+      --blue-glow: rgba(47, 116, 255, 0.34);
+      --field: rgba(255, 255, 255, 0.045);
+      --field-hover: rgba(255, 255, 255, 0.085);
+      --red: #FF453A;
+      --red-hover: #FF6259;
+      --red-soft: rgba(255, 69, 58, 0.16);
+      --x: #f3f5f9;
+      --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 2px 8px rgba(0, 0, 0, 0.28);
+      --card-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 26px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(75, 139, 255, 0.14);
+      --badge-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.015) 100%), #11131b;
+      --badge-shadow: 0 6px 18px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    background-image: radial-gradient(680px 340px at 62% -10%, rgba(37, 99, 235, 0.055), transparent 72%);
+    background-attachment: fixed;
+    color: var(--ink);
+    font: 14.5px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  @media (prefers-color-scheme: dark) {
+    body {
+      background-image:
+        radial-gradient(680px 380px at 62% -8%, rgba(47, 116, 255, 0.15), transparent 70%),
+        radial-gradient(460px 320px at 18% -4%, rgba(47, 116, 255, 0.06), transparent 65%);
+    }
+  }
+
+  /* App shell */
+  .shell {
+    display: grid;
+    grid-template-columns: 236px minmax(0, 1fr);
+    min-height: 100dvh;
+  }
+
+  /* Left obsidian sidebar */
+  .sidebar {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    overflow-y: auto;
+    background: var(--rail);
+    border-right: 1px solid var(--line);
+    padding: 20px 14px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 8px;
+    text-decoration: none;
+    color: var(--ink);
+  }
+  .brand img {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: block;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  }
+  .brand-name {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .side-group { display: flex; flex-direction: column; gap: 3px; }
+  .side-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 0 10px 6px;
+  }
+
+  .nav { display: flex; flex-direction: column; gap: 2px; }
+  .nav a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--dim);
+    text-decoration: none;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .nav a svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    color: var(--muted);
+    transition: color 140ms ease;
+  }
+  .nav a:hover {
+    background: var(--field);
+    color: var(--ink);
+  }
+  .nav a:hover svg { color: var(--dim); }
+  .nav a[aria-current="page"] {
+    background: var(--card);
+    border-color: var(--line-strong);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+  }
+  .nav a[aria-current="page"] svg {
+    color: var(--blue);
+    filter: drop-shadow(0 0 6px var(--blue-glow));
+  }
+  @media (prefers-color-scheme: dark) {
+    .nav a[aria-current="page"] svg { color: var(--blue-hi); }
+  }
+
+  /* Sidebar site filters */
+  .site-list { display: flex; flex-direction: column; gap: 2px; }
+  .site-list button {
+    width: 100%;
+    height: auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 7.5px 10px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--dim);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .site-list button:active { transform: none; }
+  .site-list button:hover {
+    background: var(--field);
+    color: var(--ink);
+  }
+  .site-list button[aria-pressed="true"] {
+    background: var(--blue-soft);
+    border-color: rgba(47, 116, 255, 0.24);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .site-ico {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    color: var(--muted);
+    transition: color 140ms ease;
+  }
+  .site-ico svg { width: 14px; height: 14px; display: block; }
+  .site-list button:hover .site-ico { color: var(--dim); }
+  .site-list button[aria-pressed="true"] .site-ico-all { color: var(--blue); }
+  @media (prefers-color-scheme: dark) {
+    .site-list button[aria-pressed="true"] .site-ico-all { color: var(--blue-hi); }
+  }
+  .site-ico-pinterest { color: var(--pin); opacity: 0.85; }
+  .site-ico-instagram { color: var(--ig); opacity: 0.85; }
+  .site-ico-x { color: var(--x); opacity: 0.72; }
+  .site-ico-youtube { color: var(--yt); opacity: 0.85; }
+  .site-list button[aria-pressed="true"] .site-ico,
+  .site-list button:hover .site-ico { opacity: 1; }
+  .site-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-count {
+    flex: none;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--field);
+    line-height: 1.4;
+  }
+  .side-count.zero { opacity: 0.55; }
+  .site-list button[aria-pressed="true"] .side-count {
+    background: rgba(47, 116, 255, 0.2);
+    color: var(--blue);
+    opacity: 1;
+  }
+  @media (prefers-color-scheme: dark) {
+    .site-list button[aria-pressed="true"] .side-count { color: var(--blue-hi); }
+  }
+
+  /* Right main canvas */
+  .canvas { min-width: 0; }
+  .main {
+    max-width: 920px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 36px 40px 88px;
+  }
+
+  /* Page header */
+  .page-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 24px;
+  }
+  .page-title {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    flex: 1 1 320px;
+  }
+  .head-badge {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    flex: none;
+    display: grid;
+    place-items: center;
+    background: var(--badge-bg);
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--badge-shadow);
+    color: var(--blue);
+  }
+  @media (prefers-color-scheme: dark) {
+    .head-badge { color: var(--blue-hi); }
+  }
+  .head-badge svg {
+    width: 20px;
+    height: 20px;
+    filter: drop-shadow(0 0 8px var(--blue-glow));
+  }
+  .title-text { min-width: 0; }
+  h1 {
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    margin: 0;
+    line-height: 1.18;
+    text-wrap: balance;
+  }
+  .lede {
+    color: var(--dim);
+    margin: 4px 0 0;
+    font-size: 14px;
+    line-height: 1.45;
+    text-wrap: pretty;
+  }
+
+  .clear-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    padding-top: 4px;
+  }
+
+  /* Buttons */
+  button, a.btn {
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    height: 32px;
+    padding: 0 13px;
+    cursor: pointer;
+    background: transparent;
+    color: var(--dim);
+    text-decoration: none;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+  }
+  button:hover, a.btn:hover {
+    background: var(--field);
+    color: var(--ink);
+  }
+  button:active, a.btn:active { transform: scale(0.97); }
+  button:focus-visible, a:focus-visible, input:focus-visible {
+    outline: 2px solid var(--blue-hi);
+    outline-offset: 2px;
+  }
+
+  .btn.primary, button.primary {
+    background: linear-gradient(180deg, var(--blue-hi) 0%, var(--blue) 100%);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    box-shadow: 0 2px 10px var(--blue-glow), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  }
+  .btn.primary:hover, button.primary:hover {
+    background: linear-gradient(180deg, #5d97ff 0%, var(--blue-hi) 100%);
+    color: #ffffff;
+    box-shadow: 0 4px 16px var(--blue-glow), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+  }
+  button.danger {
+    background: var(--red);
+    border-color: transparent;
+    color: #ffffff;
+  }
+  button.danger:hover {
+    background: var(--red-hover);
+    color: #ffffff;
+  }
+  button.ghost-quiet {
+    border-color: var(--line);
+    color: var(--dim);
+  }
+  button.ghost-quiet:hover {
+    border-color: var(--line-strong);
+    color: var(--ink);
+  }
+
+  /* Single clean underline tab + search bar */
+  .tabbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 18px;
+  }
+  .tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 20px;
+  }
+  .tabs button {
+    position: relative;
+    height: auto;
+    padding: 10px 2px 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--dim);
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .tabs button:hover {
+    background: transparent;
+    color: var(--ink);
+  }
+  .tabs button:active { transform: none; }
+  .tabs button[aria-pressed="true"] {
+    color: var(--ink);
+  }
+  .tabs button[aria-pressed="true"]::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--blue);
+    box-shadow: 0 0 10px var(--blue-glow);
+  }
+  @media (prefers-color-scheme: dark) {
+    .tabs button[aria-pressed="true"]::after {
+      background: var(--blue-hi);
+    }
+  }
+
+  .tabbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 8px;
+    flex: 0 1 360px;
+    min-width: 240px;
+  }
+  .search-wrap {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    padding: 0 10px 0 11px;
+    height: 36px;
+    transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+  }
+  .search-wrap:hover {
+    border-color: rgba(75, 139, 255, 0.3);
+  }
+  .search-wrap:focus-within {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 3px var(--blue-soft);
+  }
+  .search-ico {
+    width: 15px;
+    height: 15px;
+    flex: none;
+    color: var(--muted);
+  }
+  .search-wrap input[type="search"] {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    font: inherit;
+    font-size: 13.5px;
+    color: var(--ink);
+    background: transparent;
+    border: 0;
+    padding: 0;
+    outline: none;
+  }
+  .search-wrap input[type="search"]::placeholder { color: var(--muted); }
+  .search-wrap input[type="search"]:focus-visible { outline: none; }
+  .count {
+    flex: none;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--field);
+  }
+
+  /* Sculpted individual obsidian cards */
+  #list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: transparent;
+    border: 0;
+  }
+  #list > li {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    padding: 13px 16px;
+    border-radius: 14px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    box-shadow: var(--card-shadow);
+    transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+  }
+  #list > li:hover {
+    background: var(--card-hover);
+    border-color: rgba(75, 139, 255, 0.28);
+    box-shadow: var(--card-shadow-hover);
+  }
+
+  .thumb {
+    flex: none;
+    width: 52px;
+    height: 52px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--field);
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .mono {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--dim);
+    background: var(--field);
+    user-select: none;
+  }
+  .mono.site-pinterest { background: rgba(230, 0, 35, 0.14); color: var(--pin); }
+  .mono.site-x { background: rgba(148, 163, 184, 0.14); color: var(--x); }
+  .mono.site-instagram { background: rgba(225, 48, 108, 0.15); color: var(--ig); }
+  .mono.site-youtube { background: rgba(255, 0, 0, 0.14); color: var(--yt); }
+
+  .what { flex: 1; min-width: 0; }
+  .title-line {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .name {
+    font-weight: 600;
+    font-size: 14.5px;
+    color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+  }
+  .badge {
+    flex: none;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--field);
+    border: 1px solid var(--line);
+    color: var(--dim);
+    line-height: 1.35;
+  }
+  .badge.kind {
+    background: var(--blue-soft);
+    border-color: rgba(75, 139, 255, 0.22);
+    color: var(--blue);
+  }
+  @media (prefers-color-scheme: dark) {
+    .badge.kind { color: var(--blue-hi); }
+  }
+  .meta {
+    color: var(--dim);
+    font-size: 13px;
+    margin-top: 3px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .meta .sep {
+    margin: 0 6px;
+    color: var(--muted);
+  }
+
+  .acts {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex: none;
+  }
+  .acts .remove {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 17px;
+    line-height: 1;
+  }
+  .acts .remove:hover {
+    background: var(--red-soft);
+    border-color: transparent;
+    color: var(--red);
+  }
+
+  /* Empty state */
+  .empty {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 40px 28px;
+    color: var(--dim);
+    text-align: center;
+    text-wrap: pretty;
+    box-shadow: var(--card-shadow);
+  }
+  .empty p {
+    margin: 0 auto;
+    max-width: 440px;
+    font-size: 14.5px;
+    line-height: 1.55;
+  }
+  .empty .empty-act { margin-top: 16px; }
+
+  /* Toast */
+  #flash {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 32px);
+    padding: 9px 16px;
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--ink);
+    border: 1px solid var(--line-strong);
+    font-size: 13.5px;
+    font-weight: 600;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(47, 116, 255, 0.22);
+    z-index: 20;
+  }
+
+  @media (max-width: 820px) {
+    .shell { grid-template-columns: 1fr; }
+    .sidebar {
+      position: static;
+      height: auto;
+      overflow: visible;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+      padding: 14px 18px 16px;
+      gap: 12px;
+    }
+    .side-label { padding: 0 2px 4px; }
+    .nav { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+    .nav a { padding: 7px 11px; }
+    .site-list { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+    .site-list button { width: auto; padding: 6px 10px; }
+    .main { padding: 24px 20px 64px; }
+  }
+
+  @media (max-width: 600px) {
+    .tabbar-right { flex: 1 1 100%; }
+    #list > li { flex-wrap: wrap; align-items: flex-start; }
+    .what { flex: 1 1 calc(100% - 68px); }
+    .acts { flex-basis: 100%; justify-content: flex-end; padding-top: 4px; }
+    .name { white-space: normal; word-break: break-word; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    button:active, a.btn:active { transform: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <img src="icons/icon128.png" alt="">
+      <span class="brand-name">Pinpick</span>
+    </div>
+
+    <div class="side-group">
+      <div class="side-label">Library</div>
+      <nav class="nav" aria-label="Pinpick pages">
+        <a href="sounds.html">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 18V5l12-2v13"/>
+            <circle cx="6" cy="18" r="3"/>
+            <circle cx="18" cy="16" r="3"/>
+          </svg>
+          <span>Sounds</span>
+        </a>
+        <a href="history.html" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+            <path d="M3 3v5h5"/>
+            <path d="M12 7v5l3.5 2"/>
+          </svg>
+          <span>Recent saves</span>
+        </a>
+        <a href="options.html">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="6" x2="20" y2="6"/>
+            <line x1="4" y1="12" x2="20" y2="12"/>
+            <line x1="4" y1="18" x2="20" y2="18"/>
+            <circle cx="9" cy="6" r="2" fill="var(--rail)"/>
+            <circle cx="15" cy="12" r="2" fill="var(--rail)"/>
+            <circle cx="10" cy="18" r="2" fill="var(--rail)"/>
+          </svg>
+          <span>Settings</span>
+        </a>
+      </nav>
+    </div>
+
+    <div class="side-group">
+      <div class="side-label">Sites</div>
+      <div class="site-list" id="siteSeg" role="group" aria-label="Filter by site">
+        <button type="button" data-site="all" aria-pressed="true">
+          <span class="site-ico site-ico-all" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+              <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+              <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+              <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+            </svg>
+          </span>
+          <span class="site-name">All</span>
+          <span class="side-count" data-site-count="all">0</span>
+        </button>
+        <button type="button" data-site="pinterest" aria-pressed="false">
+          <span class="site-ico site-ico-pinterest" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12.2 2C6.8 2 4 5.8 4 9.9c0 2 1.1 4.4 2.8 5.2.3.1.4.1.5-.2l.4-1.5c0-.2 0-.3-.1-.5-.5-.6-.9-1.7-.9-2.8 0-2.7 2-5.3 5.4-5.3 2.9 0 5 2 5 4.8 0 3.2-1.6 5.5-3.7 5.5-1.2 0-2-.9-1.8-2.1.3-1.4 1-2.9 1-3.9 0-.9-.5-1.6-1.5-1.6-1.2 0-2.1 1.2-2.1 2.8 0 1 .3 1.7.3 1.7L8 17.5c-.3 1.3-.1 3.2 0 3.5 0 .1.2.2.3.1.1-.2 1.6-2 2-3.4l.7-2.7c.4.7 1.4 1.3 2.5 1.3 3.3 0 5.7-3 5.7-6.8C19.2 5.4 16.2 2 12.2 2z"/>
+            </svg>
+          </span>
+          <span class="site-name">Pinterest</span>
+          <span class="side-count" data-site-count="pinterest">0</span>
+        </button>
+        <button type="button" data-site="instagram" aria-pressed="false">
+          <span class="site-ico site-ico-instagram" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="5"/>
+              <circle cx="12" cy="12" r="4"/>
+              <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/>
+            </svg>
+          </span>
+          <span class="site-name">Instagram</span>
+          <span class="side-count" data-site-count="instagram">0</span>
+        </button>
+        <button type="button" data-site="x" aria-pressed="false">
+          <span class="site-ico site-ico-x" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <path d="M18.2 3h3l-6.6 7.5L22.4 21h-6.1l-4.8-6.3L6 21H3l7.1-8.1L2.6 3h6.3l4.3 5.7L18.2 3zm-1.1 16.2h1.7L8 4.7H6.2l10.9 14.5z"/>
+            </svg>
+          </span>
+          <span class="site-name">X</span>
+          <span class="side-count" data-site-count="x">0</span>
+        </button>
+        <button type="button" data-site="youtube" aria-pressed="false">
+          <span class="site-ico site-ico-youtube" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <path d="M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5a2.7 2.7 0 0 0-1.9 1.9C2 8.9 2 12 2 12s0 3.1.4 4.8a2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.4-1.7.4-4.8.4-4.8s0-3.1-.4-4.8zM10 15.1V8.9l5.2 3.1-5.2 3.1z"/>
+            </svg>
+          </span>
+          <span class="site-name">YouTube</span>
+          <span class="side-count" data-site-count="youtube">0</span>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="canvas">
+    <main class="main">
+      <header class="page-head">
+        <div class="page-title">
+          <div class="head-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+              <path d="M3 3v5h5"/>
+              <path d="M12 7v5l3.5 2"/>
+            </svg>
+          </div>
+          <div class="title-text">
+            <h1>Recent saves</h1>
+            <p class="lede">Every pin, post, reel and song you’ve saved recently, with a direct link back to where it came from.</p>
+          </div>
+        </div>
+        <div class="clear-wrap" id="clearWrap" hidden>
+          <button type="button" id="clearBtn" class="ghost-quiet">Clear history</button>
+          <span class="clear-wrap" id="clearConfirm" style="padding-top:0" hidden>
+            <button type="button" id="clearYes" class="danger" hidden>Confirm clear</button>
+            <button type="button" id="clearNo" hidden>Cancel</button>
+          </span>
+        </div>
+      </header>
+
+      <div class="tabbar" id="tabbar" hidden>
+        <div class="tabs" id="kindSeg" role="group" aria-label="Filter by media type">
+          <button type="button" data-kind="all" aria-pressed="true">All</button>
+          <button type="button" data-kind="image" aria-pressed="false">Images</button>
+          <button type="button" data-kind="video" aria-pressed="false">Videos</button>
+          <button type="button" data-kind="audio" aria-pressed="false">Audio</button>
+        </div>
+        <div class="tabbar-right">
+          <div class="search-wrap">
+            <svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"/>
+              <path d="m20 20-3.5-3.5"/>
+            </svg>
+            <input id="find" type="search" placeholder="Search name, folder, @handle (/)" aria-label="Search recent saves">
+            <span class="count" id="countLabel" aria-live="polite"></span>
+          </div>
+        </div>
+      </div>
+
+      <ul id="list" hidden></ul>
+      <div class="empty" id="empty" hidden></div>
+    </main>
+  </div>
+</div>
+<div id="flash" role="status" aria-live="polite" hidden></div>
+<script src="history.js"></script>
+</body>
+</html>
