@@ -405,8 +405,8 @@ async function openSettings(section = '', fromTab = null) {
 // ============================================================================
 
 let lastDownloadId = null;
-const activeBatches = new Set(); // Set<AbortController> for running saveBatch calls
-const activeBatchDownloads = new Set(); // Set<number> chrome.downloads IDs started by active batches
+const activeBatches = new Map(); // tabKey -> Set<{ controller, downloads: Set<number>, jobs: Set<string> }>
+const batchOfSignal = new WeakMap(); // AbortSignal -> batch
 
 function abortError() {
   const err = new Error('Cancelled');
@@ -431,11 +431,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'pinpick:cancel') {
     (async () => {
-      for (const ctrl of activeBatches) ctrl.abort();
-      chrome.runtime.sendMessage({ target: 'pinpick-offscreen', type: 'cancel-all' }).catch(() => {});
-      const ids = [...activeBatchDownloads];
-      await Promise.all(ids.map((id) => chrome.downloads.cancel(id).catch(() => {})));
-      await note('cancelled', ids.length ? `stopped (${ids.length} in flight)` : 'stopped');
+      const key = sender.tab && sender.tab.id != null ? String(sender.tab.id) : null;
+      const tabBatches = key ? activeBatches.get(key) : null;
+      const toStop = tabBatches ? [...tabBatches] : [];
+      const downloadIds = [];
+      const jobs = [];
+      for (const b of toStop) {
+        for (const id of b.downloads) downloadIds.push(id);
+        for (const job of b.jobs) jobs.push(job);
+      }
+      for (const b of toStop) b.controller.abort();
+      if (jobs.length) {
+        chrome.runtime.sendMessage({ target: 'pinpick-offscreen', type: 'cancel-jobs', jobs }).catch(() => {});
+      }
+      await Promise.all(downloadIds.map((id) => chrome.downloads.cancel(id).catch(() => {})));
+      const inFlight = downloadIds.length + jobs.length;
+      await note('cancelled', inFlight ? `stopped (${inFlight} in flight)` : 'stopped');
       return { ok: true };
     })().then(sendResponse, () => sendResponse({ ok: true }));
     return true;
@@ -563,8 +574,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'pinpick:reveal') {
-    const label = `${msg.from === 'folder' ? 'folder button' : 'show-in-finder'} (${msg.how || 'click'}${msg.pageFocused === false ? ', page unfocused' : ''})`;
-    reveal(msg.downloadId ?? lastDownloadId, { again: msg.how === 'focus click' }).then(
+    const isBatchReveal = msg.from === 'reveal';
+    const targetId = isBatchReveal ? (msg.downloadId ?? lastDownloadId) : (msg.downloadId ?? null);
+    const fromLabel = msg.from === 'folder' ? 'folder button' : msg.from || 'show-in-finder';
+    const label = `${fromLabel} (${msg.how || 'click'}${msg.pageFocused === false ? ', page unfocused' : ''})`;
+    reveal(targetId, {
+      again: msg.how === 'focus click',
+      expect: msg.expect || null,
+      allowFallback: isBatchReveal,
+    }).then(
       (via) => {
         note(label, via);
         sendResponse({ via });
@@ -573,6 +591,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         note('show-in-finder', 'failed: ' + err);
         sendResponse({ via: 'failed' });
       }
+    );
+    return true;
+  }
+
+  if (msg.type === 'pinpick:check-files') {
+    checkSavedFiles().then(
+      () => sendResponse({ ok: true }),
+      () => sendResponse({ ok: true })
+    );
+    return true;
+  }
+
+  if (msg.type === 'pinpick:dedupe-reset') {
+    resetSavedIndex().then(sendResponse, (err) =>
+      sendResponse({ ok: false, error: String((err && err.message) || err) })
+    );
+    return true;
+  }
+
+  if (msg.type === 'pinpick:dedupe-import') {
+    importSavedIndex(msg.index).then(sendResponse, (err) =>
+      sendResponse({ ok: false, error: String((err && err.message) || err) })
     );
     return true;
   }
@@ -835,6 +875,8 @@ let lastJob = 0;
 async function askWithProgress(msg, onBytes, signal) {
   throwIfAborted(signal);
   const job = `${Date.now()}-${++lastJob}`;
+  const batch = signal ? batchOfSignal.get(signal) : null;
+  if (batch) batch.jobs.add(job);
   if (onBytes) byteJobs.set(job, onBytes);
   try {
     const res = await chrome.runtime.sendMessage({ target: 'pinpick-offscreen', job, ...msg });
@@ -842,6 +884,7 @@ async function askWithProgress(msg, onBytes, signal) {
     return res;
   } finally {
     byteJobs.delete(job);
+    if (batch) batch.jobs.delete(job);
   }
 }
 
@@ -1017,10 +1060,11 @@ const blobDownloads = new Map(); // downloadId -> blob URL
 async function startTrackedDownload(opts, signal) {
   throwIfAborted(signal);
   const id = await chrome.downloads.download(opts);
-  if (signal) activeBatchDownloads.add(id);
+  const batch = signal ? batchOfSignal.get(signal) : null;
+  if (batch) batch.downloads.add(id);
   if (signal && signal.aborted) {
     chrome.downloads.cancel(id).catch(() => {});
-    activeBatchDownloads.delete(id);
+    if (batch) batch.downloads.delete(id);
     throw abortError();
   }
   return id;
@@ -1044,7 +1088,8 @@ function waitForDownload(id, onBytes, stallMs = 10 * 60 * 1000, signal = null) {
       settled = true;
       chrome.downloads.onChanged.removeListener(onChanged);
       if (signal) signal.removeEventListener('abort', onAbort);
-      activeBatchDownloads.delete(id);
+      const batch = signal ? batchOfSignal.get(signal) : null;
+      if (batch) batch.downloads.delete(id);
       clearInterval(timer);
       if (state === 'complete') return resolve(id);
       if (state === 'aborted' || (signal && signal.aborted)) return reject(abortError());
@@ -1074,44 +1119,123 @@ function waitForDownload(id, onBytes, stallMs = 10 * 60 * 1000, signal = null) {
         if (onBytes) onBytes(got, Math.max(0, d.totalBytes));
       } else if (Date.now() - movedAt > stallMs) finish('timed out');
     };
-    timer = setInterval(check, 400);
+    timer = setInterval(check, 250);
     check();
   });
 }
 
-// Show a saved file in Finder: the given download, else the newest Pinpick file (so the
-// folder button opens the folder you saved to last), else the download folder.
-async function reveal(id, { again = false } = {}) {
-  let target = null;
-  if (id != null) [target] = await chrome.downloads.search({ id });
-  if (!target || target.state !== 'complete' || target.exists === false) target = await latestPinpickFile();
-  const show = () => (target ? chrome.downloads.show(target.id) : chrome.downloads.showDefaultFolder());
-  try {
-    show();
-    // After a focus-returning click, Dia can still cover Finder as it finishes the click.
-    // Asking once more brings the same Finder window forward; it doesn't open a second one.
-    if (again) setTimeout(() => { try { show(); } catch (_) {} }, 700);
-  } catch (_) {
-    return 'failed';
+const isOwnCompleteDownload = (d) =>
+  !!(d && d.byExtensionId === chrome.runtime.id && d.state === 'complete' && d.exists !== false);
+
+function matchesFileName(baseLow, wantFile) {
+  const wantLow = wantFile.toLowerCase();
+  if (baseLow === wantLow) return true;
+  const dot = wantLow.lastIndexOf('.');
+  const stem = dot > 0 ? wantLow.slice(0, dot) : wantLow;
+  const ext = dot > 0 ? wantLow.slice(dot) : '';
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${esc(stem)} \\(\\d+\\)${esc(ext)}$`, 'i').test(baseLow);
+}
+
+function matchesExpectedFile(filename, expect) {
+  if (!expect || typeof expect !== 'object') return true;
+  const wantFile = String(expect.file || '').trim();
+  const wantFolderRaw = String(expect.folder || '').trim();
+  if (!wantFile && !wantFolderRaw) return true;
+  const norm = String(filename || '').replace(/\\/g, '/');
+  const parts = norm.split('/').filter(Boolean);
+  if (!parts.length) return false;
+  const baseLow = parts.pop().toLowerCase();
+  const parentParts = parts.map((p) => p.toLowerCase());
+  const folderParts = wantFolderRaw
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const wantLeaf = folderParts.length ? folderParts[folderParts.length - 1] : '';
+  const wantLeafClean = wantLeaf ? sanitize(wantLeaf, 60).toLowerCase() : '';
+
+  const fileOk = !wantFile || matchesFileName(baseLow, wantFile);
+  const folderOk = !wantLeaf || parentParts.includes(wantLeaf) || (wantLeafClean && parentParts.includes(wantLeafClean));
+  if (fileOk && folderOk) return true;
+  // Browsers that drop subfolders prefix the file name with "<folder> – ".
+  if (wantLeaf && wantFile) {
+    for (const prefix of [wantLeaf, wantLeafClean]) {
+      if (prefix && baseLow.startsWith(`${prefix} – `) && matchesFileName(baseLow.slice(prefix.length + 3), wantFile)) {
+        return true;
+      }
+    }
   }
-  return target ? 'file' : 'download folder';
+  return false;
+}
+
+async function findOwnDownloadByExpect(expect) {
+  if (!expect || (!expect.file && !expect.folder)) return null;
+  const all = await chrome.downloads
+    .search({ state: 'complete', exists: true, orderBy: ['-endTime'], limit: 2000 })
+    .catch(() => []);
+  return all.find((d) => isOwnCompleteDownload(d) && d.filename && matchesExpectedFile(d.filename, expect)) || null;
+}
+
+// Show a saved file in Finder. When a specific file is asked for (an id or expected name/folder),
+// verify it belongs to Pinpick and never fall back to an unrelated pick unless allowFallback is set.
+async function reveal(id, { again = false, expect = null, allowFallback = false } = {}) {
+  const doShow = (target) => {
+    const show = () => (target ? chrome.downloads.show(target.id) : chrome.downloads.showDefaultFolder());
+    try {
+      show();
+      // After a focus-returning click, Dia can still cover Finder as it finishes the click.
+      // Asking once more brings the same Finder window forward; it doesn't open a second one.
+      if (again) setTimeout(() => { try { show(); } catch (_) {} }, 700);
+    } catch (_) {
+      return 'failed';
+    }
+    return target ? 'file' : 'download folder';
+  };
+
+  const hasExpect = !!(expect && (expect.file || expect.folder));
+
+  if (id != null) {
+    const [target] = await chrome.downloads.search({ id }).catch(() => []);
+    if (isOwnCompleteDownload(target) && (!hasExpect || matchesExpectedFile(target.filename, expect))) {
+      return doShow(target);
+    }
+    if (hasExpect) {
+      const matched = await findOwnDownloadByExpect(expect);
+      if (matched) return doShow(matched);
+    }
+    if (allowFallback) return doShow(await latestPinpickFile());
+    return 'not found';
+  }
+
+  if (hasExpect) {
+    const matched = await findOwnDownloadByExpect(expect);
+    if (matched) return doShow(matched);
+    if (allowFallback) return doShow(await latestPinpickFile());
+    return 'not found';
+  }
+
+  return doShow(await latestPinpickFile());
 }
 
 async function latestPinpickFile() {
   const escaped = allRoots(await getSettings()).map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-  const [latest] = await chrome.downloads.search({
-    filenameRegex: `[/\\\\](?:${escaped})[/\\\\]`,
-    state: 'complete',
-    exists: true,
-    orderBy: ['-endTime'],
-    limit: 1,
-  });
+  const found = await chrome.downloads
+    .search({
+      filenameRegex: `[/\\\\](?:${escaped})[/\\\\]`,
+      state: 'complete',
+      exists: true,
+      orderBy: ['-endTime'],
+      limit: 50,
+    })
+    .catch(() => []);
+  const latest = found.find(isOwnCompleteDownload);
   if (latest) return latest;
   // Browsers that drop folders: the last file Pinpick saved.
   const { pinpickLastFile } = await chrome.storage.local.get('pinpickLastFile');
   if (pinpickLastFile == null) return null;
-  const [last] = await chrome.downloads.search({ id: pinpickLastFile });
-  return last && last.state === 'complete' && last.exists !== false ? last : null;
+  const [last] = await chrome.downloads.search({ id: pinpickLastFile }).catch(() => []);
+  return isOwnCompleteDownload(last) ? last : null;
 }
 
 // For the settings page: where the newest Pinpick file was saved.
@@ -1349,13 +1473,11 @@ function keepSavedIndex(entries) {
   if (!list.length) return Promise.resolve(0);
   const job = savedIndexQueue.then(async () => {
     const stored = await chrome.storage.local.get(PinpickDedupe.STORAGE_KEY);
-    let idx =
-      stored[PinpickDedupe.STORAGE_KEY] && typeof stored[PinpickDedupe.STORAGE_KEY] === 'object'
-        ? stored[PinpickDedupe.STORAGE_KEY]
-        : {};
+    const raw = stored[PinpickDedupe.STORAGE_KEY];
+    let idx = raw && typeof raw === 'object' ? { ...raw } : {};
     for (const entry of list) {
       if (!entry || !entry.item) continue;
-      idx = PinpickDedupe.record(idx, entry.item, entry.info || {}, entry.opts || {});
+      PinpickDedupe.recordInto(idx, entry.item, entry.info || {}, entry.opts || {});
     }
     idx = PinpickDedupe.prune(idx);
     await chrome.storage.local.set({ [PinpickDedupe.STORAGE_KEY]: idx });
@@ -1363,6 +1485,116 @@ function keepSavedIndex(entries) {
   });
   savedIndexQueue = job.catch(() => {});
   return job;
+}
+
+function resetSavedIndex() {
+  const job = savedIndexQueue.then(async () => {
+    await chrome.storage.local.set({
+      [PinpickDedupe.STORAGE_KEY]: {},
+      pinpickSavedIndexBackfilled: 1,
+    });
+    return { ok: true };
+  });
+  savedIndexQueue = job.catch(() => {});
+  return job;
+}
+
+function importSavedIndex(incoming) {
+  const job = savedIndexQueue.then(async () => {
+    const stored = await chrome.storage.local.get(PinpickDedupe.STORAGE_KEY);
+    const cur =
+      stored[PinpickDedupe.STORAGE_KEY] && typeof stored[PinpickDedupe.STORAGE_KEY] === 'object'
+        ? stored[PinpickDedupe.STORAGE_KEY]
+        : {};
+    const next = PinpickDedupe.merge(cur, incoming && typeof incoming === 'object' ? incoming : {}, {
+      stripIncomingDownloadIds: true,
+    });
+    await chrome.storage.local.set({ [PinpickDedupe.STORAGE_KEY]: next });
+    return { ok: true, index: next };
+  });
+  savedIndexQueue = job.catch(() => {});
+  return job;
+}
+
+function markDownloadExists(downloadId, exists) {
+  if (downloadId == null || typeof exists !== 'boolean') return Promise.resolve(false);
+  const job = savedIndexQueue.then(async () => {
+    const stored = await chrome.storage.local.get(PinpickDedupe.STORAGE_KEY);
+    const raw = stored[PinpickDedupe.STORAGE_KEY];
+    if (!raw || typeof raw !== 'object') return false;
+    let changed = false;
+    const idx = { ...raw };
+    for (const [k, rec] of Object.entries(idx)) {
+      if (!rec || rec.downloadId !== downloadId) continue;
+      if (!exists && rec.missing !== true) {
+        idx[k] = { ...rec, missing: true };
+        changed = true;
+      } else if (exists && rec.missing) {
+        const next = { ...rec };
+        delete next.missing;
+        idx[k] = next;
+        changed = true;
+      }
+    }
+    if (!changed) return false;
+    await chrome.storage.local.set({ [PinpickDedupe.STORAGE_KEY]: idx });
+    return true;
+  });
+  savedIndexQueue = job.catch(() => {});
+  return job;
+}
+
+chrome.downloads.onChanged.addListener((delta) => {
+  if (delta && delta.exists && typeof delta.exists.current === 'boolean') {
+    markDownloadExists(delta.id, delta.exists.current).catch(() => {});
+  }
+});
+
+async function checkSavedFiles() {
+  const downloads = await chrome.downloads.search({ state: 'complete', limit: 2000 }).catch(() => []);
+  const byId = new Map();
+  for (const d of downloads) {
+    if (d && d.byExtensionId === chrome.runtime.id && typeof d.exists === 'boolean') {
+      byId.set(d.id, d.exists);
+    }
+  }
+  if (!byId.size) return;
+  const job = savedIndexQueue.then(async () => {
+    const stored = await chrome.storage.local.get(PinpickDedupe.STORAGE_KEY);
+    const raw = stored[PinpickDedupe.STORAGE_KEY];
+    if (!raw || typeof raw !== 'object') return;
+    let changed = false;
+    const idx = { ...raw };
+    for (const [k, rec] of Object.entries(idx)) {
+      if (!rec || rec.downloadId == null || !byId.has(rec.downloadId)) continue;
+      const exists = byId.get(rec.downloadId);
+      if (!exists && rec.missing !== true) {
+        idx[k] = { ...rec, missing: true };
+        changed = true;
+      } else if (exists && rec.missing) {
+        const next = { ...rec };
+        delete next.missing;
+        idx[k] = next;
+        changed = true;
+      }
+    }
+    if (changed) await chrome.storage.local.set({ [PinpickDedupe.STORAGE_KEY]: idx });
+  });
+  savedIndexQueue = job.catch(() => {});
+  await job;
+}
+
+async function isMissingRecord(dup) {
+  if (!dup || typeof dup !== 'object') return false;
+  if (dup.missing === true) return true;
+  if (dup.downloadId != null) {
+    const [d] = await chrome.downloads.search({ id: dup.downloadId }).catch(() => []);
+    if (d && d.exists === false) {
+      markDownloadExists(dup.downloadId, false).catch(() => {});
+      return true;
+    }
+  }
+  return false;
 }
 
 function compactThumb(item) {
@@ -1572,6 +1804,8 @@ async function downloadYouTubeMp3(
           link: ytLink,
           file: saved.file,
           folder: dest.dir,
+          downloadId: saved.downloadId ?? null,
+          inFolder: !!useFolder,
           at: now,
         },
       ]).catch(() => {});
@@ -1641,6 +1875,7 @@ async function saveUrlFromYouTube(msg, tabId) {
   if (settings.skipDuplicates !== false && !(msg && msg.force)) {
     const dup = PinpickDedupe.find(await getSavedIndex(), { site: 'youtube', videoId }, { ytFormat: 'mp3' });
     if (dup) {
+      const missing = await isMissingRecord(dup);
       const where = PinpickDedupe.whereLabel(dup);
       return {
         ok: false,
@@ -1650,6 +1885,7 @@ async function saveUrlFromYouTube(msg, tabId) {
         folder: dup.folder,
         file: dup.file,
         downloadId: dup.downloadId ?? null,
+        ...(missing ? { missing: true } : {}),
         error: `Already saved in ${where}`,
       };
     }
@@ -1912,24 +2148,34 @@ async function saveBatch({ items, forceDuplicate = false }, tabId) {
   }
   const controller = new AbortController();
   const { signal } = controller;
-  activeBatches.add(controller);
+  const tabKey = tabId != null ? String(tabId) : 'bg';
+  const batch = { controller, downloads: new Set(), jobs: new Set() };
+  batchOfSignal.set(signal, batch);
+  let tabBatches = activeBatches.get(tabKey);
+  if (!tabBatches) {
+    tabBatches = new Set();
+    activeBatches.set(tabKey, tabBatches);
+  }
+  tabBatches.add(batch);
   try {
     const settings = await getSettings();
     const savedIndex = await getSavedIndex();
     const checkDups = settings.skipDuplicates !== false && !forceDuplicate;
     const skippedIds = [];
     const skippedInfo = [];
-    const recordSkip = (id, dup) => {
+    const recordSkip = (id, dup, { missing = false } = {}) => {
       if (skippedIds.includes(id)) return;
       skippedIds.push(id);
-      skippedInfo.push({
+      const info = {
         id,
         file: dup.file,
         folder: dup.folder,
         downloadId: dup.downloadId ?? null,
         at: dup.at,
         where: PinpickDedupe.whereLabel(dup),
-      });
+      };
+      if (missing || dup.missing === true) info.missing = true;
+      skippedInfo.push(info);
     };
     const allSkippedResult = () => {
       note('duplicates', `skipped ${skippedIds.length} already saved`);
@@ -1961,7 +2207,8 @@ async function saveBatch({ items, forceDuplicate = false }, tabId) {
         if (!item.forceDuplicate) {
           const dup = PinpickDedupe.find(savedIndex, item, { ytFormat: settings.ytFormat });
           if (dup) {
-            recordSkip(item.id, dup);
+            const missing = await isMissingRecord(dup);
+            recordSkip(item.id, dup, { missing });
             continue;
           }
         }
@@ -1972,17 +2219,70 @@ async function saveBatch({ items, forceDuplicate = false }, tabId) {
     }
 
     items = await readyInstagram(items, signal);
+
+    // Track expanded Instagram carousels before slide filtering so Retry fetches only missing
+    // slides and the whole-post key is written only once every slide is saved.
+    const carouselMeta = new Map(); // parentId -> { total, count, postItem, skippedCount, skippedDup, missing, lastSavedInfo }
+    for (const it of items) {
+      if (!it.parentId) continue;
+      let meta = carouselMeta.get(it.parentId);
+      if (!meta) {
+        const postItem = { ...it, id: it.parentId, part: null };
+        delete postItem.parentId;
+        const total = Array.isArray(it.part) && Number(it.part[1]) > 0 ? Number(it.part[1]) : 0;
+        meta = { total, count: 0, postItem, skippedCount: 0, skippedDup: null, missing: false, lastSavedInfo: null };
+        carouselMeta.set(it.parentId, meta);
+      }
+      meta.count++;
+      if (meta.count > meta.total) meta.total = meta.count;
+    }
+
     if (checkDups && !signal.aborted) {
+      const batchSeen = new Map(); // key -> { file, folder, at, site, kind }
       const fresh = [];
       for (const item of items) {
         if (!item.forceDuplicate) {
           const dup = PinpickDedupe.find(savedIndex, item, { ytFormat: settings.ytFormat });
           if (dup) {
-            recordSkip(item.parentId || item.id, dup);
+            const missing = await isMissingRecord(dup);
+            if (item.parentId && carouselMeta.has(item.parentId)) {
+              const meta = carouselMeta.get(item.parentId);
+              meta.skippedCount++;
+              meta.skippedDup = meta.skippedDup || dup;
+              if (missing) meta.missing = true;
+            } else {
+              recordSkip(item.id, dup, { missing });
+            }
             continue;
           }
+          const keys = PinpickDedupe.keysFor(item, { ytFormat: settings.ytFormat });
+          const seenKey = keys.find((k) => batchSeen.has(k));
+          if (seenKey) {
+            const seenDup = batchSeen.get(seenKey);
+            if (item.parentId && carouselMeta.has(item.parentId)) {
+              const meta = carouselMeta.get(item.parentId);
+              meta.skippedCount++;
+              meta.skippedDup = meta.skippedDup || seenDup;
+            } else {
+              recordSkip(item.id, seenDup);
+            }
+            continue;
+          }
+          const batchRec = {
+            file: String(item.title || '').slice(0, 120),
+            folder: 'this batch',
+            at: Date.now(),
+            site: item.site || 'pinterest',
+            kind: item.isVideo ? 'video' : 'image',
+          };
+          for (const k of keys) batchSeen.set(k, batchRec);
         }
         fresh.push(item);
+      }
+      for (const [parentId, meta] of carouselMeta) {
+        if (meta.total > 0 && meta.skippedCount === meta.total) {
+          recordSkip(parentId, meta.skippedDup || { folder: '', file: '' }, { missing: meta.missing });
+        }
       }
       items = fresh;
       if (!items.length) return allSkippedResult();
@@ -2084,6 +2384,8 @@ async function saveBatch({ items, forceDuplicate = false }, tabId) {
             link: sourceLinkOf(item),
             file: file || item.savedAs || item.leaf || '',
             folder: item.dir || item.label || '',
+            downloadId: id ?? null,
+            inFolder: !!path,
             at: Date.now(),
           });
           const indexItem = item.resolvedUrl
@@ -2097,18 +2399,22 @@ async function saveBatch({ items, forceDuplicate = false }, tabId) {
                     : item.videoUrl),
               }
             : item;
+          const savedInfo = {
+            file: file || item.savedAs || item.leaf || '',
+            folder: (path && path.split('/').slice(0, -1).join('/')) || (path && folder.name) || item.dir || item.label || '',
+            at: Date.now(),
+            site: item.site || 'pinterest',
+            kind: kind === 'videoSilent' ? 'video' : kind,
+            downloadId: id ?? null,
+          };
           savedIndexEntries.push({
             item: indexItem,
-            info: {
-              file: file || item.savedAs || item.leaf || '',
-              folder: (path && path.split('/').slice(0, -1).join('/')) || (path && folder.name) || item.dir || item.label || '',
-              at: Date.now(),
-              site: item.site || 'pinterest',
-              kind: kind === 'videoSilent' ? 'video' : kind,
-              downloadId: id ?? null,
-            },
+            info: savedInfo,
             opts: { ytFormat: kind === 'mp3' ? 'mp3' : 'mp4' },
           });
+          if (item.parentId && carouselMeta.has(item.parentId)) {
+            carouselMeta.get(item.parentId).lastSavedInfo = savedInfo;
+          }
           if (kind === 'sound') soundsSaved++;
           else if (soundFiles && item.videoFile && !signal.aborted) {
             // The video is safe already. Some have no sound at all, so this one may come up empty.
@@ -2183,13 +2489,20 @@ async function saveBatch({ items, forceDuplicate = false }, tabId) {
       if (!byParent.has(it.parentId)) byParent.set(it.parentId, []);
       byParent.get(it.parentId).push(it.id);
     }
-    for (const [parentId, slideIds] of byParent) {
+    for (const [parentId, meta] of carouselMeta) {
+      const slideIds = byParent.get(parentId) || [];
       const anyFailed = slideIds.find((id) => failedSet.has(id));
+      const savedInBatchCount = slideIds.filter((id) => savedSet.has(id)).length;
       if (anyFailed) {
         failedIds.push(parentId);
         itemErrors[parentId] = itemErrors[anyFailed];
-      } else if (slideIds.every((id) => savedSet.has(id))) {
+      } else if (savedInBatchCount > 0 && meta.skippedCount + savedInBatchCount === meta.total) {
         savedIds.push(parentId);
+        savedIndexEntries.push({
+          item: meta.postItem,
+          info: meta.lastSavedInfo || {},
+          opts: { wholePost: true },
+        });
       }
     }
 
@@ -2242,6 +2555,10 @@ async function saveBatch({ items, forceDuplicate = false }, tabId) {
       folders: Object.keys(counters),
     };
   } finally {
-    activeBatches.delete(controller);
+    const set = activeBatches.get(tabKey);
+    if (set) {
+      set.delete(batch);
+      if (!set.size) activeBatches.delete(tabKey);
+    }
   }
 }

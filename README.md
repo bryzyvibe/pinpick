@@ -115,7 +115,7 @@ Pinpick has no server, account or analytics. It talks only to the sites you use 
 
 ## Development
 
-There's no build step. Everything is plain JavaScript, plus one small vendored MP3 encoder (LAME compiled to WebAssembly, from the MIT-licensed `wasm-media-encoders` package) in `vendor/`. Clone the repo and choose that folder with **Load unpacked**. Pinpick reloads itself when `version` in `manifest.json` changes; for anything else, press reload on the extensions page.
+There's no build step. Everything is plain JavaScript, plus one small vendored MP3 encoder in `vendor/wasm-media-encoders/` (an MIT-licensed wrapper around the LGPL-2.0-or-later LAME encoder compiled to WebAssembly; see `vendor/wasm-media-encoders/LICENSE`). Clone the repo and choose that folder with **Load unpacked**. Pinpick reloads itself when `version` in `manifest.json` changes; for anything else, press reload on the extensions page.
 
 | File | What it does |
 | --- | --- |
@@ -142,8 +142,8 @@ To release: raise `version` in `manifest.json`, add it to `CHANGELOG.md`, and ru
 
 ## License
 
-[MIT](LICENSE). It covers Pinpick's code, not the pins and posts you save with it.
+[MIT](LICENSE) for Pinpick's code. `vendor/wasm-media-encoders/` contains an MIT-licensed wrapper and a WebAssembly build of [LAME](https://lame.sourceforge.io/), which is licensed under the LGPL-2.0-or-later (see [vendor/wasm-media-encoders/LICENSE](vendor/wasm-media-encoders/LICENSE)). Neither license covers the pins, posts or videos you save with Pinpick.
 
 ---
 
-Not affiliated with or endorsed by Pinterest or X. Saved pins and posts belong to the people who made them, so check their terms before reusing them.
+Not affiliated with or endorsed by Pinterest, X, Instagram or YouTube. Saved pins and posts belong to the people who made them, so check their terms before reusing them.

@@ -46,6 +46,14 @@ globalThis.PinpickDedupe = (() => {
     return '';
   }
 
+  function igSlideOf(item) {
+    if (!item || typeof item !== 'object') return 0;
+    if (Array.isArray(item.part) && Number(item.part[0]) > 0) return Number(item.part[0]);
+    const id = String(item.id || '').trim();
+    const m = id.match(/^ig-[A-Za-z0-9_-]{5,}?-(\d+)$/);
+    return m ? Number(m[1]) : 0;
+  }
+
   function xKeyOf(item) {
     if (!item || typeof item !== 'object') return '';
     const id = String(item.id || '').trim();
@@ -137,7 +145,8 @@ globalThis.PinpickDedupe = (() => {
         add(`igsound:${String(item.sound.id)}`);
       } else {
         const code = igCodeOf(item);
-        if (code) add(`ig:${code}`);
+        const slide = opts.wholePost ? 0 : igSlideOf(item);
+        if (code) add(slide > 0 ? `ig:${code}#${slide}` : `ig:${code}`);
       }
     }
 
@@ -166,7 +175,7 @@ globalThis.PinpickDedupe = (() => {
     return keys;
   }
 
-  function compactRecord(info = {}) {
+  function compactRecord(info = {}, { stripDownloadId = false } = {}) {
     const rec = {
       file: String(info.file || '').trim().slice(0, 160),
       folder: String(info.folder || '').trim().slice(0, 160),
@@ -174,9 +183,10 @@ globalThis.PinpickDedupe = (() => {
       site: String(info.site || '').trim(),
       kind: String(info.kind || '').trim(),
     };
-    if (info.downloadId != null && Number.isFinite(Number(info.downloadId))) {
+    if (!stripDownloadId && info.downloadId != null && Number.isFinite(Number(info.downloadId))) {
       rec.downloadId = Number(info.downloadId);
     }
+    if (info.missing === true) rec.missing = true;
     return rec;
   }
 
@@ -188,8 +198,7 @@ globalThis.PinpickDedupe = (() => {
     return null;
   }
 
-  function record(index, item, info = {}, opts = {}) {
-    const out = index && typeof index === 'object' ? { ...index } : {};
+  function recordInto(out, item, info = {}, opts = {}) {
     const keys = keysFor(item, opts);
     if (!keys.length) return out;
     const rec = compactRecord({
@@ -201,14 +210,29 @@ globalThis.PinpickDedupe = (() => {
     return out;
   }
 
-  function merge(base, incoming) {
+  function record(index, item, info = {}, opts = {}) {
+    const out = index && typeof index === 'object' ? { ...index } : {};
+    return recordInto(out, item, info, opts);
+  }
+
+  function stripDownloadIds(index) {
+    if (!index || typeof index !== 'object') return {};
+    const out = {};
+    for (const [k, v] of Object.entries(index)) {
+      if (!v || typeof v !== 'object') continue;
+      out[k] = compactRecord(v, { stripDownloadId: true });
+    }
+    return out;
+  }
+
+  function merge(base, incoming, { stripIncomingDownloadIds = false } = {}) {
     const out = { ...(base && typeof base === 'object' ? base : {}) };
     if (!incoming || typeof incoming !== 'object') return out;
     for (const [k, v] of Object.entries(incoming)) {
       if (!v || typeof v !== 'object') continue;
       const old = out[k];
       if (!old || (Number(v.at) || 0) >= (Number(old.at) || 0)) {
-        out[k] = compactRecord(v);
+        out[k] = compactRecord(v, { stripDownloadId: stripIncomingDownloadIds });
       }
     }
     return prune(out);
@@ -345,12 +369,15 @@ globalThis.PinpickDedupe = (() => {
     pinHashOf,
     pinIdOf,
     igCodeOf,
+    igSlideOf,
     xKeyOf,
     ytIdOf,
     normalizeUrl,
     keysFor,
     find,
+    recordInto,
     record,
+    stripDownloadIds,
     merge,
     prune,
     countUnique,

@@ -67,14 +67,34 @@ function formatWhen(at) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function flash(text) {
+function flash(text, ms = 2200) {
   const box = $('flash');
   box.textContent = text;
   box.hidden = false;
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => {
     box.hidden = true;
-  }, 2000);
+  }, ms);
+}
+
+function shortFolder(folder) {
+  const parts = String(folder || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (!parts.length) return '';
+  if (parts.length >= 2 && /^(?:downloads|pinterest pins|x posts|instagram|youtube)$/i.test(parts[0])) {
+    return parts.slice(1).join(' / ');
+  }
+  return parts.slice(-2).join(' / ');
+}
+
+function whereLabel(it) {
+  const folder = shortFolder(it && it.folder);
+  const file = String((it && it.file) || '').trim();
+  if (folder && file) return `${folder} · ${file}`;
+  return folder || file || 'your Pinpick folder';
 }
 
 async function copyLink(button, url) {
@@ -185,6 +205,7 @@ function setClearConfirm(on) {
   $('clearConfirm').hidden = !on;
   $('clearYes').hidden = !on;
   $('clearNo').hidden = !on;
+  $('clearNote').hidden = !on;
   if (on) $('clearYes').focus();
 }
 
@@ -253,6 +274,24 @@ function renderRow(it) {
   li.append(what);
 
   const acts = el('div', 'acts');
+  if (!it.inFolder && !it.imported && (it.downloadId != null || it.file)) {
+    const show = el('button', 'btn', 'Show in Finder');
+    show.type = 'button';
+    show.addEventListener('click', async () => {
+      const r = await chrome.runtime
+        .sendMessage({
+          type: 'pinpick:reveal',
+          downloadId: it.downloadId ?? null,
+          from: 'history',
+          expect: { file: it.file || '', folder: it.folder || '' },
+        })
+        .catch(() => null);
+      if (r && r.via === 'not found') {
+        flash(`Saved in ${whereLabel(it)}`, 4000);
+      }
+    });
+    acts.append(show);
+  }
   const link = isSafeLink(it.link) ? String(it.link).trim() : '';
   if (link) {
     const copy = el('button', 'btn', 'Copy link');

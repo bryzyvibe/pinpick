@@ -336,7 +336,10 @@ $('resetDedupeNo').addEventListener('click', () => {
   $('resetDedupe').hidden = false;
 });
 $('resetDedupeYes').addEventListener('click', async () => {
-  await chrome.storage.local.set({ pinpickSavedIndex: {}, pinpickSavedIndexBackfilled: 1 });
+  const res = await chrome.runtime.sendMessage({ type: 'pinpick:dedupe-reset' }).catch(() => null);
+  if (!res || res.ok === false) {
+    await chrome.storage.local.set({ pinpickSavedIndex: {}, pinpickSavedIndexBackfilled: 1 });
+  }
   renderDedupeCount({});
   $('resetDedupeYes').hidden = true;
   $('resetDedupeNo').hidden = true;
@@ -408,9 +411,58 @@ if (typeof IntersectionObserver !== 'undefined') {
 }
 
 // ---- Backup & transfer (Export / Import between browsers) ----
+let pendingBackupSettings = null;
+
+const SETTINGS_STRINGS = ['root', 'rootX', 'rootInstagram', 'rootYouTube', 'collection'];
+const SETTINGS_ROOTS = new Set(['root', 'rootX', 'rootInstagram', 'rootYouTube']);
+const SETTINGS_ENUMS = {
+  layout: ['search-date', 'search', 'date', 'collection', 'none'],
+  place: ['', 'downloads', 'chosen'],
+  ytFormat: ['mp4', 'mp3'],
+  ytVideoQuality: ['max', '2160', '1440', '1080', '720', '480', '360'],
+  ytAudioQuality: ['320', '256', '192', '128'],
+};
+const SETTINGS_BOOLS = ['boardSecret', 'boardAuto', 'soundFiles', 'skipDuplicates'];
+
+function isPlainObj(x) {
+  return x !== null && typeof x === 'object' && !Array.isArray(x);
+}
+
+function sanitizeSettings(raw) {
+  if (!isPlainObj(raw)) return {};
+  const out = {};
+  for (const k of SETTINGS_STRINGS) {
+    if (typeof raw[k] !== 'string') continue;
+    const trimmed = raw[k].trim().slice(0, k === 'collection' ? 80 : 120);
+    if (SETTINGS_ROOTS.has(k)) {
+      if (trimmed) out[k] = rootPath(trimmed, DEFAULTS[k]);
+    } else {
+      out[k] = trimmed;
+    }
+  }
+  for (const [k, allowed] of Object.entries(SETTINGS_ENUMS)) {
+    if (typeof raw[k] === 'string' && allowed.includes(raw[k])) out[k] = raw[k];
+  }
+  for (const k of SETTINGS_BOOLS) {
+    if (typeof raw[k] === 'boolean') out[k] = raw[k];
+  }
+  if (Array.isArray(raw.collections)) {
+    out.collections = raw.collections
+      .filter((c) => typeof c === 'string')
+      .map((c) => c.trim().slice(0, 80))
+      .filter(Boolean)
+      .slice(0, 24);
+  }
+  return out;
+}
+
 function showBackupNote(text) {
   $('backupNote').textContent = text;
   $('backupNote').hidden = !text;
+}
+function hideBackupSettingsAsk() {
+  pendingBackupSettings = null;
+  $('backupSettingsAsk').hidden = true;
 }
 const toMs = (at) => {
   if (typeof at === 'number' && Number.isFinite(at)) return at;
@@ -444,9 +496,22 @@ $('importBackup').addEventListener('click', () => {
   $('importFile').value = '';
   $('importFile').click();
 });
+$('applyBackupSettings').addEventListener('click', async () => {
+  if (!pendingBackupSettings) return;
+  const patch = pendingBackupSettings;
+  hideBackupSettingsAsk();
+  settings = { ...settings, ...patch, collections: settings.collections || [] };
+  await chrome.storage.local.set({ pinpickSettings: settings });
+  rootInput.value = settings.root;
+  for (const { key, root } of SITES) $(`root${key}`).value = settings[root];
+  await refreshChosen();
+  showBackupNote('Updated this browser’s settings from the backup ✓');
+});
+$('dismissBackupSettings').addEventListener('click', hideBackupSettingsAsk);
 $('importFile').addEventListener('change', async () => {
   const file = $('importFile').files && $('importFile').files[0];
   if (!file) return;
+  hideBackupSettingsAsk();
   let data;
   try {
     data = JSON.parse(await file.text());
@@ -454,84 +519,157 @@ $('importFile').addEventListener('change', async () => {
     showBackupNote("That file couldn't be read as a Pinpick backup.");
     return;
   }
-  if (!data || typeof data !== 'object' || (!data.pinpickBackup && !data.pinpickSounds && !data.pinpickSettings && !data.pinpickHistory && !data.pinpickSavedIndex)) {
+  if (!isPlainObj(data) || (!data.pinpickBackup && !data.pinpickSounds && !data.pinpickSettings && !data.pinpickHistory && !data.pinpickSavedIndex)) {
     showBackupNote("That doesn't look like a Pinpick backup file.");
     return;
   }
-  const cur = await chrome.storage.local.get(['pinpickSettings', 'pinpickSounds', 'pinpickHistory', 'pinpickTops', 'pinpickBoardChoice', 'pinpickSavedIndex']);
-  const curSettings = { ...DEFAULTS, ...(cur.pinpickSettings || {}) };
-  const inSettings = data.pinpickSettings && typeof data.pinpickSettings === 'object' ? data.pinpickSettings : {};
-  const seenCol = new Set();
-  const collections = [...(inSettings.collections || []), ...(curSettings.collections || [])]
-    .map((c) => String(c || '').trim())
-    .filter((c) => c && !seenCol.has(c.toLowerCase()) && seenCol.add(c.toLowerCase()))
-    .slice(0, 12);
-  const nextSettings = { ...curSettings, ...inSettings, collections };
+  try {
+    const cur = await chrome.storage.local.get(['pinpickSettings', 'pinpickSounds', 'pinpickHistory', 'pinpickTops', 'pinpickBoardChoice', 'pinpickSavedIndex']);
+    const curSettings = { ...DEFAULTS, ...(isPlainObj(cur.pinpickSettings) ? cur.pinpickSettings : {}) };
+    const inSettings = sanitizeSettings(data.pinpickSettings);
+    const seenCol = new Set();
+    const collections = [...(Array.isArray(inSettings.collections) ? inSettings.collections : []), ...(Array.isArray(curSettings.collections) ? curSettings.collections : [])]
+      .filter((c) => typeof c === 'string')
+      .map((c) => c.trim())
+      .filter((c) => c && !seenCol.has(c.toLowerCase()) && seenCol.add(c.toLowerCase()))
+      .slice(0, 12);
+    // Keep this browser's settings by default; only merge collections automatically.
+    const nextSettings = { ...curSettings, collections };
 
-  // Merge sounds by id (preserving any existing local sounds and keeping newest metadata).
-  const byId = new Map((cur.pinpickSounds || []).map((s) => [s.id, s]));
-  for (const s of Array.isArray(data.pinpickSounds) ? data.pinpickSounds : []) {
-    if (!s || !s.id) continue;
-    const old = byId.get(s.id);
-    if (!old) {
-      byId.set(s.id, s);
-      continue;
+    // Offer an inline option if the backup has different known settings.
+    const diffSettings = {};
+    for (const [k, v] of Object.entries(inSettings)) {
+      if (k === 'collections' || k === 'place') continue;
+      if (curSettings[k] !== v) diffSettings[k] = v;
     }
-    const seenFrom = new Set();
-    const from = [...(s.from || []), ...(old.from || [])].filter((f) => f && f.link && !seenFrom.has(f.link) && seenFrom.add(f.link)).slice(0, 20);
-    byId.set(s.id, {
-      ...old,
-      ...s,
-      named: s.named || old.named || null,
-      vibe: s.vibe || old.vibe || null,
-      match: s.match || old.match || null,
-      savedMp3: s.savedMp3 || old.savedMp3 || null,
-      savedAt: Math.max(s.savedAt || 0, old.savedAt || 0),
-      from,
+
+    const cleanFrom = (arr) =>
+      (Array.isArray(arr) ? arr : []).filter((f) => isPlainObj(f) && typeof f.link === 'string' && f.link);
+
+    // Merge sounds by id (preserving local sounds and stripping foreign downloadIds from imported savedMp3).
+    const byId = new Map(
+      (Array.isArray(cur.pinpickSounds) ? cur.pinpickSounds : [])
+        .filter((s) => isPlainObj(s) && typeof s.id === 'string' && s.id)
+        .map((s) => [s.id, s])
+    );
+    for (const s of Array.isArray(data.pinpickSounds) ? data.pinpickSounds : []) {
+      if (!isPlainObj(s) || typeof s.id !== 'string' || !s.id) continue;
+      let inMp3 = null;
+      if (isPlainObj(s.savedMp3)) {
+        const { downloadId: _drop, ...restMp3 } = s.savedMp3;
+        inMp3 = restMp3;
+      }
+      const { savedMp3: _rawMp3, ...restSound } = s;
+      const old = byId.get(s.id);
+      if (!old) {
+        byId.set(s.id, {
+          ...restSound,
+          from: cleanFrom(s.from).slice(0, 20),
+          ...(inMp3 ? { savedMp3: inMp3 } : {}),
+        });
+        continue;
+      }
+      const seenFrom = new Set();
+      const from = [...cleanFrom(s.from), ...cleanFrom(old.from)]
+        .filter((f) => !seenFrom.has(f.link) && seenFrom.add(f.link))
+        .slice(0, 20);
+      byId.set(s.id, {
+        ...old,
+        ...restSound,
+        named: (isPlainObj(s.named) && s.named) || old.named || null,
+        vibe: (typeof s.vibe === 'string' && s.vibe) || old.vibe || null,
+        match: (isPlainObj(s.match) && s.match) || old.match || null,
+        savedMp3: isPlainObj(old.savedMp3) ? old.savedMp3 : inMp3,
+        savedAt: Math.max(Number(s.savedAt) || 0, Number(old.savedAt) || 0),
+        from,
+      });
+    }
+    const nextSounds = [...byId.values()].sort((a, b) => (Number(b.savedAt) || 0) - (Number(a.savedAt) || 0)).slice(0, 1000);
+
+    // Merge recent saves history deduplicating by id|at, stripping foreign downloadIds and marking imported entries.
+    const histByKey = new Map();
+    for (const item of Array.isArray(cur.pinpickHistory) ? cur.pinpickHistory : []) {
+      if (!isPlainObj(item)) continue;
+      const key = `${item.id || ''}|${item.at || ''}`;
+      if (!histByKey.has(key)) histByKey.set(key, item);
+    }
+    for (const item of Array.isArray(data.pinpickHistory) ? data.pinpickHistory : []) {
+      if (!isPlainObj(item)) continue;
+      const key = `${item.id || ''}|${item.at || ''}`;
+      if (!histByKey.has(key)) {
+        const { downloadId: _drop, ...restHist } = item;
+        histByKey.set(key, { ...restHist, imported: true });
+      }
+    }
+    const nextHistory = [...histByKey.values()].sort((a, b) => toMs(b.at) - toMs(a.at)).slice(0, 250);
+
+    // Merge folder counters taking the higher number so numbering never collides.
+    const nextTops = { ...(isPlainObj(cur.pinpickTops) ? cur.pinpickTops : {}) };
+    if (isPlainObj(data.pinpickTops)) {
+      for (const [k, v] of Object.entries(data.pinpickTops)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        const n = Number(v);
+        if (Number.isFinite(n) && n > (Number(nextTops[k]) || 0)) nextTops[k] = n;
+      }
+    }
+
+    // Keep existing browser's Pinterest board choices, adding any missing ones from backup.
+    const nextBoards = {};
+    if (isPlainObj(data.pinpickBoardChoice)) {
+      for (const [k, v] of Object.entries(data.pinpickBoardChoice)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        if (typeof v === 'string' || isPlainObj(v)) nextBoards[k] = v;
+      }
+    }
+    if (isPlainObj(cur.pinpickBoardChoice)) {
+      for (const [k, v] of Object.entries(cur.pinpickBoardChoice)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        nextBoards[k] = v;
+      }
+    }
+
+    // Strip foreign downloadIds from duplicate-protection records and serialize merge through the worker.
+    const strippedSavedIndex = isPlainObj(data.pinpickSavedIndex) ? PinpickDedupe.stripDownloadIds(data.pinpickSavedIndex) : {};
+
+    await chrome.storage.local.set({
+      pinpickSettings: nextSettings,
+      pinpickSounds: nextSounds,
+      pinpickHistory: nextHistory,
+      pinpickTops: nextTops,
+      pinpickBoardChoice: nextBoards,
     });
+
+    const r = await chrome.runtime.sendMessage({ type: 'pinpick:dedupe-import', index: strippedSavedIndex }).catch(() => null);
+    let nextSavedIndex;
+    if (r && r.ok !== false) {
+      if (isPlainObj(r.index)) {
+        nextSavedIndex = r.index;
+      } else {
+        const fresh = await chrome.storage.local.get(PinpickDedupe.STORAGE_KEY);
+        nextSavedIndex = isPlainObj(fresh[PinpickDedupe.STORAGE_KEY]) ? fresh[PinpickDedupe.STORAGE_KEY] : {};
+      }
+    } else {
+      nextSavedIndex = PinpickDedupe.merge(cur.pinpickSavedIndex, strippedSavedIndex, { stripIncomingDownloadIds: true });
+      await chrome.storage.local.set({ pinpickSavedIndex: nextSavedIndex });
+    }
+
+    settings = nextSettings;
+    rootInput.value = settings.root;
+    for (const { key, root } of SITES) $(`root${key}`).value = settings[root];
+    renderDedupeCount(nextSavedIndex);
+    await refreshChosen();
+    const tracked = PinpickDedupe.countUnique(nextSavedIndex);
+    const trackedText = tracked > 0 ? `, ${tracked} tracked ${tracked === 1 ? 'reference' : 'references'}` : '';
+    showBackupNote(
+      `Imported ${nextSounds.length} sounds, ${nextHistory.length} recent saves${trackedText}, ${collections.length} collections and ${Object.keys(nextTops).length} folder counters ✓`
+    );
+    if (Object.keys(diffSettings).length > 0) {
+      pendingBackupSettings = diffSettings;
+      $('backupSettingsAsk').hidden = false;
+    }
+  } catch (_) {
+    showBackupNote("That backup file is damaged and couldn't be imported.");
   }
-  const nextSounds = [...byId.values()].sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0)).slice(0, 1000);
-
-  // Merge recent saves history deduplicating by id|at, newest first, capped at 250 entries.
-  const histByKey = new Map();
-  for (const item of [...(Array.isArray(cur.pinpickHistory) ? cur.pinpickHistory : []), ...(Array.isArray(data.pinpickHistory) ? data.pinpickHistory : [])]) {
-    if (!item || typeof item !== 'object') continue;
-    const key = `${item.id || ''}|${item.at || ''}`;
-    if (!histByKey.has(key)) histByKey.set(key, item);
-  }
-  const nextHistory = [...histByKey.values()].sort((a, b) => toMs(b.at) - toMs(a.at)).slice(0, 250);
-
-  // Merge folder counters taking the higher number so numbering never collides.
-  const nextTops = { ...(cur.pinpickTops || {}) };
-  for (const [k, v] of Object.entries(data.pinpickTops || {})) {
-    const n = Number(v) || 0;
-    if (n > (Number(nextTops[k]) || 0)) nextTops[k] = n;
-  }
-
-  // Keep existing browser's Pinterest board choices, adding any missing ones from backup.
-  const nextBoards = { ...(data.pinpickBoardChoice || {}), ...(cur.pinpickBoardChoice || {}) };
-
-  // Merge duplicate-protection index (backward-compatible with older backups lacking pinpickSavedIndex).
-  const nextSavedIndex = PinpickDedupe.merge(cur.pinpickSavedIndex, data.pinpickSavedIndex);
-
-  await chrome.storage.local.set({
-    pinpickSettings: nextSettings,
-    pinpickSounds: nextSounds,
-    pinpickHistory: nextHistory,
-    pinpickTops: nextTops,
-    pinpickBoardChoice: nextBoards,
-    pinpickSavedIndex: nextSavedIndex,
-  });
-  settings = nextSettings;
-  rootInput.value = settings.root;
-  for (const { key, root } of SITES) $(`root${key}`).value = settings[root];
-  renderDedupeCount(nextSavedIndex);
-  await refreshChosen();
-  const tracked = PinpickDedupe.countUnique(nextSavedIndex);
-  const trackedText = tracked > 0 ? `, ${tracked} tracked ${tracked === 1 ? 'reference' : 'references'}` : '';
-  showBackupNote(
-    `Imported ${nextSounds.length} sounds, ${nextHistory.length} recent saves${trackedText}, ${collections.length} collections and ${Object.keys(nextTops).length} folder counters ✓`
-  );
 });
 
 function showFolderError(text) {

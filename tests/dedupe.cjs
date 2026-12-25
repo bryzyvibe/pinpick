@@ -72,7 +72,16 @@ idx = D.record(idx, igReel, {
 ok(!!D.find(idx, { site: 'instagram', link: 'https://www.instagram.com/p/DhQ29Qit7Zu/' }), 'Instagram matches /p/<code>/');
 ok(!!D.find(idx, { site: 'instagram', link: 'https://www.instagram.com/reel/DhQ29Qit7Zu/?igsh=abc' }), 'Instagram matches /reel/<code>/');
 ok(!!D.find(idx, { id: 'ig-DhQ29Qit7Zu' }), 'Instagram matches grid id ig-<code>');
-ok(!!D.find(idx, { id: 'ig-DhQ29Qit7Zu-2', site: 'instagram' }), 'Instagram matches carousel slide id ig-<code>-2');
+eq(D.keysFor({ id: 'ig-DhQ29Qit7Zu-2', site: 'instagram', code: 'DhQ29Qit7Zu', part: [2, 3] }), ['ig:DhQ29Qit7Zu#2'], 'Instagram carousel slide gets its own ig:<code>#<slide> key');
+eq(D.keysFor({ id: 'ig-DhQ29Qit7Zu-2', site: 'instagram' }), ['ig:DhQ29Qit7Zu#2'], 'Instagram slide id ig-<code>-2 gets its own slide key');
+ok(D.find(idx, { id: 'ig-DhQ29Qit7Zu-2', site: 'instagram' }) === null, 'Saving whole post does not collide with an unrecorded slide key');
+ok(!!D.find(idx, { id: 'ig-DhQ29Qit7Zu-2', site: 'instagram' }, { wholePost: true }), 'wholePost option matches post key ig:<code>');
+const slideOnlyIdx = D.record({}, { id: 'ig-CAROUSEL01-1', site: 'instagram', code: 'CAROUSEL01', part: [1, 3] }, { file: '01 slide.jpg', folder: 'Instagram/Test', at: 1700000001500 });
+ok(D.find(slideOnlyIdx, { id: 'ig-CAROUSEL01', site: 'instagram', code: 'CAROUSEL01' }) === null, 'Saving one slide does not mark the whole carousel as saved');
+ok(!!D.find(slideOnlyIdx, { id: 'ig-CAROUSEL01-1', site: 'instagram', code: 'CAROUSEL01', part: [1, 3] }), 'Saved slide matches its own key on retry');
+ok(D.find(slideOnlyIdx, { id: 'ig-CAROUSEL01-3', site: 'instagram', code: 'CAROUSEL01', part: [3, 3] }) === null, 'Unsaved slide 3 is not skipped on retry');
+const hSlide = D.fromHistory({ id: 'ig-CAROUSEL01-2', site: 'instagram', kind: 'image', link: 'https://www.instagram.com/p/CAROUSEL01/', file: '02 slide.jpg', folder: 'Instagram/Test', at: 1700000001600 });
+eq(hSlide && hSlide.keys, ['ig:CAROUSEL01#2'], 'fromHistory keeps slide-level key for old ig-<code>-2 entries');
 
 const igSound = {
   id: 'ig-DhQ29Qit7Zu',
@@ -185,6 +194,14 @@ ok(
   Object.keys(pruned).length === 2 && !!pruned['x:keepNew'] && !!pruned['x:added'] && !pruned['x:oldKey'],
   'prune keeps only the most recent maxKeys entries'
 );
+const stripped = D.merge(
+  {},
+  { 'pin:123456789': { file: '01.jpg', folder: 'Chairs', at: 5000, site: 'pinterest', kind: 'image', downloadId: 7 } },
+  { stripIncomingDownloadIds: true }
+);
+ok(stripped['pin:123456789'] && stripped['pin:123456789'].downloadId == null, 'merge with stripIncomingDownloadIds drops foreign downloadId');
+const withMissing = D.record({}, { id: 'x-MissingKey1', site: 'x' }, { file: '01.jpg', folder: 'X Posts', missing: true, at: 6000 });
+ok(withMissing['x:MissingKey1'].missing === true, 'record preserves missing: true flag');
 
 // ---- 8. whereLabel ----
 ok(

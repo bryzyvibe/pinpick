@@ -98,7 +98,10 @@
       font: 600 11px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
       letter-spacing: -0.01em; opacity: 0; transition: opacity .15s ease; }
     .pinpick-saved svg { width: 11px; height: 11px; flex: none; color: #30D158; }
+    .pinpick-saved.pinpick-missing { background: rgba(24,24,27,.66); border-color: rgba(255,255,255,.10); color: #A1A1AA; }
+    .pinpick-saved.pinpick-missing svg { color: #FF9F0A; }
     html.pinpick-on [${SAVED_ATTR}] .pinpick-saved { opacity: 1; }
+    html.pinpick-on [${SAVED_ATTR}] .pinpick-saved.pinpick-missing { opacity: .78; }
     html.pinpick-on [${SAVED_ATTR}] .pinpick-sound { top: 38px; }
     @keyframes pinpick-dup-pulse {
       0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(48,209,88,.55); }
@@ -196,6 +199,12 @@
     };
   }
 
+  function whereOf(rec) {
+    return globalThis.PinpickDedupe
+      ? PinpickDedupe.whereLabel(rec)
+      : ((rec && (rec.folder || rec.file)) || 'your Pinpick folder');
+  }
+
   function hasSavedIndex() {
     for (const _ in savedIndex) return true;
     return false;
@@ -210,7 +219,7 @@
     if (!tile || !globalThis.PinpickDedupe || !hasSavedIndex()) return null;
     const id = tile.getAttribute(ID_ATTR) || S.tileId(tile);
     if (!id) return null;
-    const opts = { ytFormat: destPrefs.ytFormat };
+    const opts = { ytFormat: destPrefs.ytFormat, wholePost: true };
     const pinId = S.id === 'pinterest' && /^\d+$/.test(id) ? id : null;
     const byId = PinpickDedupe.find(savedIndex, { id, site: S.id, pinId }, opts);
     if (byId) return byId;
@@ -242,7 +251,7 @@
         src,
         link: location.href,
       },
-      { ytFormat: destPrefs.ytFormat }
+      { ytFormat: destPrefs.ytFormat, wholePost: true }
     );
   }
 
@@ -264,11 +273,12 @@
           mark.after(badge);
         }
       }
-      tile.setAttribute(SAVED_ATTR, '');
-      tile.dataset.pinpickSavedWhere = globalThis.PinpickDedupe
-        ? PinpickDedupe.whereLabel(rec)
-        : (rec.folder || rec.file || 'your Pinpick folder');
+      if (badge) badge.classList.toggle('pinpick-missing', !!rec.missing);
+      tile.setAttribute(SAVED_ATTR, rec.missing ? 'missing' : '');
+      tile.dataset.pinpickSavedWhere = whereOf(rec);
     } else {
+      const badge = tile.querySelector('.pinpick-saved');
+      if (badge) badge.classList.remove('pinpick-missing');
       tile.removeAttribute(SAVED_ATTR);
       delete tile.dataset.pinpickSavedWhere;
     }
@@ -441,12 +451,14 @@
     return tileFrom(document.elementFromPoint(x, y));
   }
 
-  function setSelected(tile, on, { quiet = false } = {}) {
+  function setSelected(tile, on, { quiet = false, forceDuplicate = false } = {}) {
     const id = tile.getAttribute(ID_ATTR);
     if (!id) return;
     if (on) {
       if (!state.tray.has(id)) {
-        state.tray.set(id, buildItem(id, tile, mainMedia(tile)));
+        const item = buildItem(id, tile, mainMedia(tile));
+        if (forceDuplicate) item.forceDuplicate = true;
+        state.tray.set(id, item);
       }
       tile.setAttribute(SEL_ATTR, '');
     } else {
@@ -497,6 +509,7 @@
   function toggleCloseupPin() {
     const pinId = S.pageId();
     if (!pinId) return;
+    let missingRec = null;
     if (state.tray.has(pinId)) {
       state.tray.delete(pinId);
     } else {
@@ -510,8 +523,14 @@
       if (destPrefs.skipDuplicates) {
         const rec = savedRecordForItem(candidate) || savedRecordForPage();
         if (rec) {
-          showDuplicateNotice(rec, { item: candidate });
-          return;
+          if (rec.missing) {
+            clearPendingDup();
+            candidate.forceDuplicate = true;
+            missingRec = rec;
+          } else {
+            showDuplicateNotice(rec, { item: candidate });
+            return;
+          }
         }
       }
       state.tray.set(pinId, candidate);
@@ -519,14 +538,22 @@
     document.querySelectorAll(`[${ID_ATTR}="${CSS.escape(pinId)}"]`).forEach((t) => decorate(t));
     persist();
     render();
+    if (missingRec) {
+      flash('Saved before, but the file has moved or been deleted', 'warn', 5000);
+      countEl.title = `Previously in ${whereOf(missingRec)}`;
+    }
   }
 
   function setActive(on) {
     if (state.busy && !on) return;
     state.active = on;
     document.documentElement.classList.toggle('pinpick-on', on);
-    if (on) scan();
-    else {
+    if (on) {
+      scan();
+      try {
+        chrome.runtime.sendMessage({ type: 'pinpick:check-files' }).catch(() => {});
+      } catch (_) {}
+    } else {
       drag = null;
       stopPreview();
       if (pendingDup && pendingDup.tile) clearPendingDup();
@@ -680,6 +707,16 @@
         const rec = savedRecordForTile(tile);
         if (rec) {
           syncSavedBadge(tile, rec);
+          if (rec.missing) {
+            clearPendingDup();
+            drag = { value: true, last: tile };
+            lastPointer = { x: e.clientX, y: e.clientY };
+            setSelected(tile, true, { forceDuplicate: true });
+            flash('Saved before, but the file has moved or been deleted', 'warn', 5000);
+            countEl.title = `Previously in ${whereOf(rec)}`;
+            requestAnimationFrame(autoScroll);
+            return;
+          }
           pulseSavedBadge(tile);
           showDuplicateNotice(rec, { tile });
           return;
@@ -1195,6 +1232,7 @@
   let pendingDup = null; // { tile, item, items, rec }
   let fullSongTimer = null;
   let lastSavedId = null;
+  let lastRevealExpect = null;
   let lastFullSong = null;
 
   function clearPendingDup() {
@@ -1204,6 +1242,7 @@
     btn.anyway.hidden = true;
     if (revealFromDup) {
       revealFromDup = false;
+      lastRevealExpect = null;
       clearTimeout(revealTimer);
       revealTimer = null;
       btn.reveal.hidden = true;
@@ -1213,14 +1252,25 @@
 
   function showDuplicateNotice(rec, { tile = null, item = null, items = null, count = 1, records = null } = {}) {
     clearPendingDup();
-    const where = globalThis.PinpickDedupe
-      ? PinpickDedupe.whereLabel(rec)
-      : ((rec && (rec.folder || rec.file)) || 'your Pinpick folder');
+    const where = whereOf(rec);
     const shortWhere = shortName(where, 34);
-    if (count > 1) {
+    const isMissing = !!(rec && rec.missing);
+    const allMissing =
+      count > 1
+        ? (Array.isArray(records) && records.length ? records.every((r) => r && r.missing) : isMissing)
+        : isMissing;
+    if (allMissing) {
+      flash('Saved before, but the file has moved or been deleted', 'warn', 8000);
+      const locs = count > 1 && Array.isArray(records) && records.length
+        ? [...new Set(records.map((r) => whereOf(r)).filter(Boolean))]
+        : where ? [where] : [];
+      countEl.title = count > 1 && locs.length > 1
+        ? `Previously saved:\n${locs.slice(0, 6).join('\n')}${locs.length > 6 ? `\n+${locs.length - 6} more` : ''}`
+        : `Previously in ${where}`;
+    } else if (count > 1) {
       flash(`All <b>${count}</b> already saved`, 'warn', 8000);
       const locs = Array.isArray(records) && records.length
-        ? [...new Set(records.map((r) => (globalThis.PinpickDedupe ? PinpickDedupe.whereLabel(r) : (r && (r.folder || r.file)) || '')).filter(Boolean))]
+        ? [...new Set(records.map((r) => whereOf(r)).filter(Boolean))]
         : where ? [where] : [];
       countEl.title = locs.length
         ? `Already saved:\n${locs.slice(0, 6).join('\n')}${locs.length > 6 ? `\n+${locs.length - 6} more` : ''}`
@@ -1229,10 +1279,18 @@
       flash(`Already in <b>${escHtml(shortWhere)}</b>`, 'warn', 8000);
       countEl.title = `Already saved: ${where}`;
     }
-    if (rec && rec.downloadId != null) {
-      lastSavedId = rec.downloadId;
+    const revealRec = !isMissing && rec && rec.downloadId != null
+      ? rec
+      : (count > 1 && Array.isArray(records) ? records.find((r) => r && !r.missing && r.downloadId != null) : null);
+    if (revealRec) {
+      lastSavedId = revealRec.downloadId;
       showReveal(8000, 'reveal');
       revealFromDup = true;
+      lastRevealExpect = {
+        file: revealRec.file || '',
+        folder: revealRec.folder || '',
+        where: whereOf(revealRec),
+      };
     }
     const fromDownload = Array.isArray(items) && items.length > 0;
     if (fromDownload || tile || item) {
@@ -1300,16 +1358,30 @@
       if (failed.length) download(failed);
     } else if (act === 'addpin') toggleCloseupPin();
     else if (act === 'reveal' || act === 'folder') {
+      const fromDup = act === 'reveal' && revealFromDup;
+      const expect = fromDup ? lastRevealExpect : null;
+      const msg = fromDup
+        ? { type: 'pinpick:reveal', downloadId: lastSavedId, from: 'duplicate', expect, how, pageFocused: document.hasFocus() }
+        : { type: 'pinpick:reveal', downloadId: act === 'reveal' ? lastSavedId : null, from: act, how, pageFocused: document.hasFocus() };
       chrome.runtime
-        .sendMessage({
-          type: 'pinpick:reveal',
-          downloadId: act === 'reveal' ? lastSavedId : null,
-          from: act,
-          how,
-          pageFocused: document.hasFocus(),
-        })
+        .sendMessage(msg)
         .then((r) => {
-          if (!r || r.via !== 'chosen folder' || state.busy) return;
+          if (!r || state.busy) return;
+          if (r.via === 'not found') {
+            const where = (expect && expect.where) || whereOf(expect);
+            if (fromDup && revealFromDup) {
+              revealFromDup = false;
+              lastRevealExpect = null;
+              clearTimeout(revealTimer);
+              revealTimer = null;
+              btn.reveal.hidden = true;
+              btn.folder.hidden = false;
+            }
+            flash(`Saved in <b>${escHtml(shortName(where, 38))}</b>`, '', 5000);
+            countEl.title = where;
+            return;
+          }
+          if (r.via !== 'chosen folder') return;
           // A folder picked in settings: the browser can't open it in Finder, so say where it is.
           if (r.permission === 'granted') flash(`Your picks are in <b>${escHtml(r.name)}</b>`, '', 3600);
           else flash(`<b>${escHtml(r.name)}</b> needs your OK again`, 'warn', 3600);
@@ -1534,6 +1606,7 @@
   function showReveal(ms = 7000, act = 'reveal') {
     clearTimeout(revealTimer);
     revealFromDup = false;
+    lastRevealExpect = null;
     btn.reveal.dataset.act = act;
     btn.reveal.querySelector('.rlabel').textContent = ACTIONS[act][0];
     btn.reveal.title = ACTIONS[act][1];
@@ -1541,6 +1614,7 @@
     btn.folder.hidden = true; // Show in Finder does the same job while it's up
     revealTimer = setTimeout(() => {
       revealFromDup = false;
+      lastRevealExpect = null;
       btn.reveal.hidden = true;
       btn.folder.hidden = false;
     }, ms);

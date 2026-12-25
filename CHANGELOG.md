@@ -1,8 +1,20 @@
 # Changelog
 
+## 1.20.1
+
+- Retrying a failed or stopped Instagram carousel now downloads only the slides that were missed instead of skipping the whole post. For any partial carousel already marked saved by 1.20.0, use **Save anyway** once.
+- **Show in Finder** now checks that the file belongs to Pinpick and matches what you asked for, telling you where it was saved instead of opening a different file when the record is missing, and Recent saves now includes a **Show in Finder** button on each row.
+- Pressing **Stop** now cancels only the tab you pressed it in, leaving downloads in other tabs and Sounds running.
+- Files deleted or moved in Finder are detected when you open Select mode: their **Saved** badge looks quieter, tapping lets you pick them again with a note, and **Select all** still skips them.
+- Two repins of the same picture picked in one batch are now saved only once, and Duplicate protection tracks thousands of saves reliably even if you reset memory while a save is finishing.
+- Importing a backup now keeps this browser’s settings by default, offers an inline button to apply the backup’s settings too, drops download links from the other browser, and handles damaged files cleanly.
+- Clearing Recent saves now notes that Duplicate protection is reset separately in Settings.
+- Settings and Sounds now fit narrow 420 px windows without sideways scrolling.
+- Added the LGPL notice for the bundled LAME MP3 encoder and updated documentation.
+
 ## 1.20.0
 
-- **Duplicate protection across every site**: Pinpick now remembers every photo, video, reel and song you’ve saved (up to 10,000 references across Pinterest, Instagram, X and YouTube — including Pinterest repins that share the same media hash, Instagram posts/reels/carousels across feeds, X per-media keys, and YouTube MP4 vs MP3 separately). Automatically backfills from your existing recent saves, sounds, and browser downloads on upgrade.
+- **Duplicate protection across every site**: Pinpick now remembers thousands of photos, videos, reels and songs you’ve saved across Pinterest, Instagram, X and YouTube (including Pinterest repins of the same media, Instagram posts/reels/carousels, X per-media items, and YouTube MP4 vs MP3 separately), and seeds from your existing saves on upgrade.
 - **Instant on-page awareness & overrides**: already-saved tiles show a calm **Saved** pill in select mode, **Select all** and drag-selecting skip duplicates automatically, and tapping an already-saved item tells you exactly which folder and filename it lives in — with one-click **Show in Finder** and **Pick anyway** / **Save anyway** overrides whenever you intentionally want another copy. Also warns in Sounds’ **Paste URL** drawer if a YouTube MP3 is already saved.
 - **Settings & Backup sync**: new **Duplicate protection** card in Settings (on by default) showing how many saved references are tracked, an inline two-step **Reset memory** option, and full sync in **Backup & transfer**.
 
