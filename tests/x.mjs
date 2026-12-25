@@ -2,7 +2,7 @@
 import { start, ok, sleep, R } from './common.mjs'; const [,, D, port] = process.argv; const t = await start(D, port, 'https://x.com/SpaceX');
 await t.click('[data-act=start]'); await sleep(600); await t.click('[data-act=all]'); await sleep(900); const tray = await t.get('pinpickTray'); console.log(tray.map(i => [i.handle, i.text, i.title].join(' / ')).join('\n'));
 const photo = tray.filter(i => !i.isVideo), video = tray.find(i => i.isVideo && !i.isGif);
-const set = (s) => t.set({ pinpickSettings: s }); await set({ layout: 'collection', collection: 'launch videos' });
+const set = (s) => t.set({ pinpickSettings: { skipDuplicates: false, ...s } }); await set({ layout: 'collection', collection: 'launch videos' });
 let r = await t.save(photo.slice(0, 2)); console.log(r.st, r.added); ok(r.added.length === 2 && /\/01 @/.test(r.added[0]) && /\/02 @/.test(r.added[1]), 'first batch 01, 02');
 r = await t.save([video]); console.log(r.st, r.added, r.seen); ok(/\/03 @/.test(r.added[0]), 'second batch carries on at 03'); ok(r.seen.some(s => /^([1-9]|[1-9]\d)%/.test(s)), 'progress moves while one video downloads');
 await t.b.sw.ev(`chrome.downloads.erase({})`); r = await t.save(photo.slice(0, 1)); ok(/\/04 @/.test(r.added[0]), 'still 04 after the browser history is cleared: ' + r.added);

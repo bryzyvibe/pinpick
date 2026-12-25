@@ -19,7 +19,7 @@ const { id: extId } = await send('Extensions.loadUnpacked', { path: `${E}/ext` }
 await sleep(1500);
 const sw = (await send('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url.includes(extId));
 const w = await attach(sw.targetId);
-await w.ev(`chrome.storage.local.set({ testFlatten: false })`);
+await w.ev(`chrome.storage.local.set({ testFlatten: false, pinpickSettings: { skipDuplicates: false } })`);
 const log = async () => JSON.parse(await w.ev(`chrome.storage.local.get('pinpickLog').then(r => JSON.stringify((r.pinpickLog||[]).map(e => e.event + ': ' + e.detail)))`));
 
 const { targetId } = await send('Target.createTarget', { url: 'about:blank' });

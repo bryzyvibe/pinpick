@@ -58,7 +58,7 @@ const reveal = () => p.ev(`(() => { const b = ${R}.querySelector('.reveal'); ret
 for (const t of await optTabs()) await send('Target.closeTarget', { targetId: t.targetId });
 await send('Target.activateTarget', { targetId }); await sleep(500);
 
-await w.ev(`chrome.storage.local.set({ pinpickSettings: { layout: 'collection', collection: 'Brand moodboard', collections: ['Brand moodboard'] } })`); await sleep(500);
+await w.ev(`chrome.storage.local.set({ pinpickSettings: { layout: 'collection', collection: 'Brand moodboard', collections: ['Brand moodboard'], skipDuplicates: false } })`); await sleep(500);
 const day = new Date().toLocaleDateString('en-CA'); let before, status, added;
 // --- settings tab
 const pick = async () => (await optTabs()).map((t) => t.targetId);

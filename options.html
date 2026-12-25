@@ -371,6 +371,41 @@
     color: #fff;
   }
   button:active { transform: scale(0.97); }
+  button.danger {
+    background: rgba(220, 38, 38, 0.12);
+    border-color: rgba(220, 38, 38, 0.28);
+    color: var(--danger);
+  }
+  button.danger:hover {
+    background: rgba(220, 38, 38, 0.2);
+    border-color: rgba(220, 38, 38, 0.42);
+  }
+  .dedupe-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+  .dedupe-count {
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--dim);
+    font-variant-numeric: tabular-nums;
+  }
+  .dedupe-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .dedupe-actions button {
+    padding: 6px 13px;
+    font-size: 13px;
+  }
   button:focus-visible, a:focus-visible, summary:focus-visible, input[type=checkbox]:focus-visible, input[type=radio]:focus-visible {
     outline: 2px solid var(--blue-hi);
     outline-offset: 2px;
@@ -817,6 +852,10 @@
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="6" height="5" rx="1.2"/><rect x="11" y="4" width="6" height="5" rx="1.2"/><rect x="3" y="11" width="6" height="5" rx="1.2"/><rect x="11" y="11" width="6" height="5" rx="1.2"/></svg>
           <span>Collections</span>
         </a>
+        <a href="#dedupeCard">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2 4.5 5.4v4.4c0 3.6 2.3 6.3 5.5 7 3.2-.7 5.5-3.4 5.5-7V5.4L10 3.2Z"/><path d="m7.7 10.1 1.6 1.6 3.2-3.4"/></svg>
+          <span>Duplicate Protection</span>
+        </a>
         <a href="#sitesCard">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M3.5 10h13M10 3a11 11 0 0 1 0 14M10 3a11 11 0 0 0 0 14"/></svg>
           <span>Sites</span>
@@ -903,6 +942,27 @@
       <div class="tip-box" id="syncedFoldersTip" hidden>
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5a2 2 0 0 1 2-2h3.2l1.6 1.8H15a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7.8Z"/></svg>
         <div>Already have category folders inside <code>Downloads/Pinterest Pins</code>? Click <b>Choose a folder…</b> above and pick that folder once — Pinpick will automatically list all your existing folders under <b>Or collect into</b> while keeping <b>Show in Finder</b> working.</div>
+      </div>
+    </div>
+
+    <div class="card" id="dedupeCard">
+      <h2>Duplicate protection</h2>
+      <div class="choices">
+        <label class="choice toggle-row">
+          <div>
+            <b>Skip already-saved files</b>
+            <span>Detects matching pins, posts, reels and YouTube videos/MP3s across all sites, shows where they live, and skips re-downloading them. You can still choose Pick anyway or Save anyway anytime.</span>
+          </div>
+          <input type="checkbox" class="toggle" id="skipDuplicates" checked>
+        </label>
+      </div>
+      <div class="dedupe-foot">
+        <span class="dedupe-count" id="dedupeCount" aria-live="polite">0 saved references tracked</span>
+        <div class="dedupe-actions">
+          <button type="button" id="resetDedupe">Reset memory</button>
+          <button type="button" id="resetDedupeYes" class="danger" hidden>Confirm reset</button>
+          <button type="button" id="resetDedupeNo" hidden>Cancel</button>
+        </div>
       </div>
     </div>
 
@@ -1037,7 +1097,7 @@
 
     <div class="card" id="backupCard">
       <h2>Backup &amp; transfer</h2>
-      <p class="note" style="margin-top:0">Move your sounds, recent saves, collections, folder counters, board choices and settings to another browser or Mac. Browser site permissions (X, Instagram, YouTube) are switched on separately above.</p>
+      <p class="note" style="margin-top:0">Move your sounds, recent saves, tracked duplicate memory, collections, folder counters, board choices and settings to another browser or Mac. Browser site permissions (X, Instagram, YouTube) are switched on separately above.</p>
       <div class="row" style="margin-top:12px">
         <button class="primary" id="importBackup">Import backup…</button>
         <button id="exportBackup">Export backup</button>
@@ -1077,6 +1137,7 @@
 </div>
 <script src="names.js"></script>
 <script src="folder.js"></script>
+<script src="dedupe.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

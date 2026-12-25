@@ -2,7 +2,7 @@
 import { start, ok, sleep, R } from './common.mjs'; const [,, D, port] = process.argv; const t = await start(D, port, 'https://www.pinterest.com/ideas/?q=ui%20animation');
 await t.click('[data-act=start]'); await sleep(700); await t.click('[data-act=all]'); await sleep(900); const tray = await t.get('pinpickTray'); const pics = tray.filter(i => !i.isVideo); console.log('picked', tray.length);
 console.log(await t.b.sw.ev(`${JSON.stringify(tray.slice(0, 14).map(i => ({ title: i.title, alt: i.alt })))}.map(i => i.title + '  →  ' + PinpickNames.nameFor(i)).join('\\n')`));
-const set = (s) => t.set({ pinpickSettings: s });
+const set = (s) => t.set({ pinpickSettings: { skipDuplicates: false, ...s } });
 await t.choose('Pinterest Pins', ['Launch Videos/09 a.mp4', 'App UI/17 b.jpg', 'ui animation 2026-12-01/03 c.jpg', 'X Posts/01 d.jpg']); await sleep(900); await t.back();
 await set({ layout: 'collection', collection: 'launch videos', collections: ['launch videos', 'Gone'], place: 'downloads' }); await sleep(500);
 await t.click('[data-act=dest]'); await sleep(900); const rows = await t.p.ev(`[...${R}.querySelectorAll('.clist .row')].map(r => r.textContent.trim()).join()`); ok(rows === 'Launch Videos,App UI', 'menu lists the folders on disk: ' + rows);

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import { start, ok, sleep } from './common.mjs'; const [,, D, port] = process.argv;
 const ls = () => fs.readdirSync(D + '/dl', { recursive: true }).filter(f => /\.\w+$/.test(f)).sort();
-const t = await start(D, port, 'https://www.instagram.com/reel/DhQ29Qit7Zu/'); await sleep(4000);
+const t = await start(D, port, 'https://www.instagram.com/reel/DhQ29Qit7Zu/'); await t.set({ pinpickSettings: { soundFiles: true, skipDuplicates: false } }); await sleep(4000);
 await t.click('[data-act=start]'); await sleep(1000); await t.click('[data-act=all]'); await sleep(700); const tray = await t.get('pinpickTray'); const reel = tray.find(i => i.code === 'DhQ29Qit7Zu');
 let r = await t.save([reel]); console.log(r.st, ls()); ok(ls().some(f => /\/01 .*\.m4a$/.test(f)) && ls().some(f => /\/01 .*\.mp4$/.test(f)), 'video and its sound, same name'); ok(/1 video, 1 sound/.test(r.st), 'message says so');
 await t.opt.ev(`(() => { const c = $('soundFiles'); c.checked = false; c.dispatchEvent(new Event('change')); })()`); await sleep(500); const before = ls().length; r = await t.save([reel]); ok(ls().length === before + 1 && ls().some(f => /\/02 .*\.mp4$/.test(f)), 'switched off: only the video, numbered 02');

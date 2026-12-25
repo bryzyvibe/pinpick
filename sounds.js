@@ -423,11 +423,22 @@ function paintPasteDest() {
   $('pasteFolderInput').hidden = pasteDest !== 'custom';
 }
 
-function setPasteStatus(text, tone = '') {
+function setPasteStatus(text, tone = '', actions = null) {
   const st = $('pasteStatus');
-  st.textContent = text;
+  st.replaceChildren();
+  if (text) st.append(el('span', '', text));
+  if (actions && actions.length) {
+    const wrap = el('span', 'paste-dup-acts');
+    wrap.append(...actions);
+    st.append(wrap);
+  }
   st.className = `paste-status${tone ? ` ${tone}` : ''}`;
-  st.hidden = !text;
+  st.hidden = !text && !(actions && actions.length);
+}
+
+function clearPasteDupStatus() {
+  const st = $('pasteStatus');
+  if (st.querySelector('.paste-dup-acts')) setPasteStatus('');
 }
 
 function openPasteDrawer() {
@@ -440,8 +451,46 @@ function openPasteDrawer() {
 
 function closePasteDrawer() {
   pasteOpen = false;
+  clearPasteDupStatus();
   $('pasteDrawer').hidden = true;
   $('pasteYt').setAttribute('aria-expanded', 'false');
+}
+
+async function runPasteUrl(url, folder, { force = false } = {}) {
+  if (pasteBusy) return;
+  pasteBusy = true;
+  $('pasteSave').disabled = true;
+  $('pasteSave').textContent = 'Saving…';
+  setPasteStatus('Downloading and tagging MP3…');
+  const res = await chrome.runtime
+    .sendMessage({ type: 'pinpick:yt-url-mp3', url, folder, ...(force ? { force: true } : {}) })
+    .catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
+  pasteBusy = false;
+  $('pasteSave').disabled = false;
+  $('pasteSave').textContent = 'Save MP3';
+  if (res && res.duplicate) {
+    const acts = [];
+    if (res.downloadId != null) {
+      const show = el('button', '', 'Show in Finder');
+      show.type = 'button';
+      show.onclick = () => chrome.runtime.sendMessage({ type: 'pinpick:reveal', downloadId: res.downloadId, how: 'click' }).catch(() => {});
+      acts.push(show);
+    }
+    const anyway = el('button', '', 'Save anyway');
+    anyway.type = 'button';
+    anyway.onclick = () => runPasteUrl(url, folder, { force: true });
+    acts.push(anyway);
+    setPasteStatus(`Already saved in ${res.where || 'your Pinpick folder'}`, 'warn', acts);
+    return;
+  }
+  if (!res || !res.ok) {
+    setPasteStatus((res && res.error) || 'Could not save that YouTube link as MP3.', 'err');
+    return;
+  }
+  if (folder) localStorage.pinpickLastYtFolder = folder;
+  $('pasteUrl').value = '';
+  setPasteStatus(`Saved ${res.title || res.file || 'MP3'} ✓`, 'ok');
+  await load();
 }
 
 async function submitPasteUrl(e) {
@@ -454,24 +503,7 @@ async function submitPasteUrl(e) {
     return;
   }
   const folder = pasteDest === 'last' ? lastUsedFolder() : pasteDest === 'custom' ? $('pasteFolderInput').value.trim() : '';
-  pasteBusy = true;
-  $('pasteSave').disabled = true;
-  $('pasteSave').textContent = 'Saving…';
-  setPasteStatus('Downloading and tagging MP3…');
-  const res = await chrome.runtime
-    .sendMessage({ type: 'pinpick:yt-url-mp3', url, folder })
-    .catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
-  pasteBusy = false;
-  $('pasteSave').disabled = false;
-  $('pasteSave').textContent = 'Save MP3';
-  if (!res || !res.ok) {
-    setPasteStatus((res && res.error) || 'Could not save that YouTube link as MP3.', 'err');
-    return;
-  }
-  if (folder) localStorage.pinpickLastYtFolder = folder;
-  $('pasteUrl').value = '';
-  setPasteStatus(`Saved ${res.title || res.file || 'MP3'} ✓`, 'ok');
-  await load();
+  await runPasteUrl(url, folder);
 }
 
 // ---- Inline YouTube full-song MP3 picker & batch saver ----
@@ -1008,6 +1040,7 @@ async function load() {
 }
 $('pasteYt').addEventListener('click', () => (pasteOpen ? closePasteDrawer() : openPasteDrawer()));
 $('pasteClose').addEventListener('click', closePasteDrawer);
+$('pasteUrl').addEventListener('input', clearPasteDupStatus);
 $('pasteDrawer').addEventListener('submit', submitPasteUrl);
 $('pasteFolderSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-dest]');
