@@ -422,6 +422,9 @@
     render();
   }
 
+  // What a save left on a pick: why it failed, and which slides are already done.
+  const stateOf = (it) => `${it._err || ''}|${(it.savedSlides || []).join()}`;
+
   let traySeen = false;
   try {
     chrome.storage.local.get(STORE_KEY).then((res) => {
@@ -433,7 +436,7 @@
       const next = changes[STORE_KEY].newValue || [];
       const same =
         next.length === state.tray.size &&
-        next.every((it) => state.tray.has(it.id) && (state.tray.get(it.id)._err || '') === (it._err || ''));
+        next.every((it) => state.tray.has(it.id) && stateOf(state.tray.get(it.id)) === stateOf(it));
       if (!same) loadTray(next);
     });
   } catch (_) {}
@@ -1331,7 +1334,9 @@
         return;
       }
       if (dup.items && dup.items.length) {
-        const forced = dup.items.map((it) => ({ ...it, forceDuplicate: true }));
+        const forced = dup.items.map(({ savedSlides, ...it }) => ({ ...it, forceDuplicate: true }));
+        forced.forEach((it) => state.tray.set(it.id, it)); // back in the picks, so a failed one can be retried
+        persist();
         download(forced, { forceDuplicate: true });
       } else if (dup.tile && dup.tile.isConnected) {
         const id = dup.tile.getAttribute(ID_ATTR);
@@ -2631,6 +2636,11 @@
       (Array.isArray(res.failedIds) ? res.failedIds : []).forEach((id) => {
         const it = state.tray.get(id);
         if (it) it._err = (res.errors && res.errors[id]) || res.error || 'Could not save';
+      });
+      // Part of a carousel is saved: Retry only needs the other slides.
+      Object.entries(res.savedSlides || {}).forEach(([id, slides]) => {
+        const it = state.tray.get(id);
+        if (it) it.savedSlides = [...new Set([...(it.savedSlides || []), ...slides])];
       });
       loadTray([...state.tray.values()]);
       persist();

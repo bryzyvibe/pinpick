@@ -1516,49 +1516,9 @@ function importSavedIndex(incoming) {
   return job;
 }
 
-function markDownloadExists(downloadId, exists) {
-  if (downloadId == null || typeof exists !== 'boolean') return Promise.resolve(false);
-  const job = savedIndexQueue.then(async () => {
-    const stored = await chrome.storage.local.get(PinpickDedupe.STORAGE_KEY);
-    const raw = stored[PinpickDedupe.STORAGE_KEY];
-    if (!raw || typeof raw !== 'object') return false;
-    let changed = false;
-    const idx = { ...raw };
-    for (const [k, rec] of Object.entries(idx)) {
-      if (!rec || rec.downloadId !== downloadId) continue;
-      if (!exists && rec.missing !== true) {
-        idx[k] = { ...rec, missing: true };
-        changed = true;
-      } else if (exists && rec.missing) {
-        const next = { ...rec };
-        delete next.missing;
-        idx[k] = next;
-        changed = true;
-      }
-    }
-    if (!changed) return false;
-    await chrome.storage.local.set({ [PinpickDedupe.STORAGE_KEY]: idx });
-    return true;
-  });
-  savedIndexQueue = job.catch(() => {});
-  return job;
-}
-
-chrome.downloads.onChanged.addListener((delta) => {
-  if (delta && delta.exists && typeof delta.exists.current === 'boolean') {
-    markDownloadExists(delta.id, delta.exists.current).catch(() => {});
-  }
-});
-
-async function checkSavedFiles() {
-  const downloads = await chrome.downloads.search({ state: 'complete', limit: 2000 }).catch(() => []);
-  const byId = new Map();
-  for (const d of downloads) {
-    if (d && d.byExtensionId === chrome.runtime.id && typeof d.exists === 'boolean') {
-      byId.set(d.id, d.exists);
-    }
-  }
-  if (!byId.size) return;
+// Notes which saved files are gone, or back: downloadId -> exists. One write, however many files.
+function applyFileStates(states) {
+  if (!states.size) return Promise.resolve();
   const job = savedIndexQueue.then(async () => {
     const stored = await chrome.storage.local.get(PinpickDedupe.STORAGE_KEY);
     const raw = stored[PinpickDedupe.STORAGE_KEY];
@@ -1566,22 +1526,43 @@ async function checkSavedFiles() {
     let changed = false;
     const idx = { ...raw };
     for (const [k, rec] of Object.entries(idx)) {
-      if (!rec || rec.downloadId == null || !byId.has(rec.downloadId)) continue;
-      const exists = byId.get(rec.downloadId);
-      if (!exists && rec.missing !== true) {
-        idx[k] = { ...rec, missing: true };
-        changed = true;
-      } else if (exists && rec.missing) {
-        const next = { ...rec };
-        delete next.missing;
-        idx[k] = next;
-        changed = true;
-      }
+      if (!rec || rec.downloadId == null || !states.has(rec.downloadId)) continue;
+      const missing = !states.get(rec.downloadId);
+      if (missing === (rec.missing === true)) continue;
+      const { missing: _was, ...rest } = rec;
+      idx[k] = missing ? { ...rest, missing: true } : rest;
+      changed = true;
     }
     if (changed) await chrome.storage.local.set({ [PinpickDedupe.STORAGE_KEY]: idx });
   });
   savedIndexQueue = job.catch(() => {});
-  await job;
+  return job;
+}
+
+// When you move a folder, the browser reports every file in it one by one. Gather those for a moment:
+// each write rewrites the whole memory, sends it to every open tab, and holds up a save that's finishing.
+const fileStates = new Map();
+let fileStatesTimer = null;
+let fileStatesSince = 0;
+function noteFileState(downloadId, exists) {
+  if (!fileStates.size) fileStatesSince = Date.now();
+  fileStates.set(downloadId, exists);
+  clearTimeout(fileStatesTimer);
+  fileStatesTimer = setTimeout(() => {
+    const states = new Map(fileStates);
+    fileStates.clear();
+    applyFileStates(states).catch(() => {});
+  }, Date.now() - fileStatesSince > 2000 ? 0 : 300);
+}
+
+chrome.downloads.onChanged.addListener((delta) => {
+  if (delta && delta.exists && typeof delta.exists.current === 'boolean') noteFileState(delta.id, delta.exists.current);
+});
+
+async function checkSavedFiles() {
+  const downloads = await chrome.downloads.search({ state: 'complete', limit: 2000 }).catch(() => []);
+  const mine = downloads.filter((d) => d && d.byExtensionId === chrome.runtime.id && typeof d.exists === 'boolean');
+  await applyFileStates(new Map(mine.map((d) => [d.id, d.exists])));
 }
 
 async function isMissingRecord(dup) {
@@ -1590,7 +1571,7 @@ async function isMissingRecord(dup) {
   if (dup.downloadId != null) {
     const [d] = await chrome.downloads.search({ id: dup.downloadId }).catch(() => []);
     if (d && d.exists === false) {
-      markDownloadExists(dup.downloadId, false).catch(() => {});
+      noteFileState(dup.downloadId, false);
       return true;
     }
   }
@@ -2236,6 +2217,13 @@ async function saveBatch({ items, forceDuplicate = false }, tabId) {
       meta.count++;
       if (meta.count > meta.total) meta.total = meta.count;
     }
+    // A Retry leaves out the slides that were saved the first time, even for a pick saved on purpose
+    // a second time, or with Duplicate protection off.
+    items = items.filter((it) => {
+      if (!it.parentId || !Array.isArray(it.savedSlides) || !it.savedSlides.includes(it.part[0])) return true;
+      carouselMeta.get(it.parentId).skippedCount++;
+      return false;
+    });
 
     if (checkDups && !signal.aborted) {
       const batchSeen = new Map(); // key -> { file, folder, at, site, kind }
@@ -2489,6 +2477,7 @@ async function saveBatch({ items, forceDuplicate = false }, tabId) {
       if (!byParent.has(it.parentId)) byParent.set(it.parentId, []);
       byParent.get(it.parentId).push(it.id);
     }
+    const savedSlides = {}; // parentId -> slide numbers saved so far, for posts that still need a Retry
     for (const [parentId, meta] of carouselMeta) {
       const slideIds = byParent.get(parentId) || [];
       const anyFailed = slideIds.find((id) => failedSet.has(id));
@@ -2496,14 +2485,17 @@ async function saveBatch({ items, forceDuplicate = false }, tabId) {
       if (anyFailed) {
         failedIds.push(parentId);
         itemErrors[parentId] = itemErrors[anyFailed];
-      } else if (savedInBatchCount > 0 && meta.skippedCount + savedInBatchCount === meta.total) {
+      } else if (meta.skippedCount + savedInBatchCount === meta.total && !skippedIds.includes(parentId)) {
         savedIds.push(parentId);
         savedIndexEntries.push({
           item: meta.postItem,
           info: meta.lastSavedInfo || {},
           opts: { wholePost: true },
         });
+        continue;
       }
+      const slides = items.filter((it) => it.parentId === parentId && savedSet.has(it.id)).map((it) => it.part[0]);
+      if (slides.length) savedSlides[parentId] = slides;
     }
 
     const soundCount = await keepSounds(sounds).catch(() => 0);
@@ -2546,6 +2538,7 @@ async function saveBatch({ items, forceDuplicate = false }, tabId) {
       skippedInfo,
       savedIds,
       failedIds,
+      savedSlides,
       errors: itemErrors,
       cancelled: !!signal.aborted,
       error: errors[0] || null,

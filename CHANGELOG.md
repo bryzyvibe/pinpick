@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.2
+
+- Moving or deleting lots of saved files no longer slows Pinpick down. It notes them all at once, not one by one.
+- **Retry** on a carousel never saves the same slide twice, even after **Save anyway** or with Duplicate protection off.
+- If **Save anyway** fails, the pick stays in your list, so you can press **Retry**.
+- The **Saved** badge now shows on every saved Instagram post. A few never got one because of how their link ends.
+
 ## 1.20.1
 
 - Retrying a failed or stopped Instagram carousel now downloads only the slides that were missed instead of skipping the whole post. For any partial carousel already marked saved by 1.20.0, use **Save anyway** once.

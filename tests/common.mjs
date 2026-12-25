@@ -2,7 +2,13 @@
 import { open, ok, sleep, R } from './lib.mjs'; export { ok, sleep, R }; const fs = await import('node:fs');
 export async function start(D, port, url) {
   const b = await open(port, D + '/ext'); const files = () => fs.readdirSync(D + '/dl', { recursive: true }).filter(f => /\.\w{3,4}$/.test(f)).sort(); const p = await b.tab(url);
-  await sleep(url.includes('pinterest') ? 9000 : 3500); await b.call('Target.activateTarget', { targetId: p.id });
+  if (url.includes('pinterest')) { // sometimes it sends signed-out visitors an empty page, so try another
+    const pins = `!!document.getElementById('pinpick-root') && document.querySelectorAll('[data-grid-item] img, [data-test-id=pin] img').length > 5`;
+    for (let i = 1; i <= 70 && (await p.ev(pins)) !== true; i++) { await sleep(1000); if (i % 20 === 0) await p.P('Page.navigate', { url: 'https://www.pinterest.com/ideas/' }, 9000); }
+    if ((await p.ev(pins)) !== true) { console.log('FAIL  Pinterest sent a page with no pins, so nothing could be tested. Try again later.'); process.exit(0); }
+    await sleep(1500);
+  } else await sleep(3500);
+  await b.call('Target.activateTarget', { targetId: p.id });
   const get = async (k) => JSON.parse(await b.sw.ev(`chrome.storage.local.get('${k}').then(r => JSON.stringify(r['${k}'] ?? null))`)); const set = (o) => b.sw.ev(`chrome.storage.local.set(${JSON.stringify(o)})`);
   const q = (s) => p.ev(`${R}.querySelector(${JSON.stringify(s)})?.textContent.trim()`); const click = (s) => p.ev(`${R}.querySelector(${JSON.stringify(s)}).click()`);
   const save = async (tray) => {
