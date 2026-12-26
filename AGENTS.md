@@ -8,9 +8,12 @@ A Chromium extension (Manifest V3) for collecting visual and audio references. Y
 
 The owner is a designer who gathers inspiration across many tabs at once. So speed, polish and always knowing where something came from matter more than options.
 
-## Where things stand (25 December 2026)
+## Where things stand (26 December 2026)
 
-- `main` is **1.20.1** (also the latest GitHub release), fixing the audit findings from 1.20.0.
+- `main` is **1.20.4**, which is also the latest GitHub release.
+- **1.20.4** adds **QuickTime-friendly (H.264)** default for YouTube MP4 downloads (preferring `avc1` via `IOS_PRODUCER` up to 1080p so Finder Quick Look & QuickTime work on all Macs, with explicit 1440p/4K AV1 opt-in), auto-steps down >550 MB streams instead of failing, fixes vertical Shorts resolution caps (`Math.min(width, height)`), rescales audio `tkhd` duration in `mux.js`, and stops the green finished sweep when a download fails.
+- **1.20.3** blocks YouTube’s inline hover preview (`ytd-video-preview` / `#inline-preview-player`) and hover events on tiles in Select mode (plus `ytm-shorts-lockup-view-model-v2`), so hovering YouTube Shorts or feed videos no longer starts playback over the card or hijacks clicks.
+- **1.20.2** writes moved and deleted files to the saved index in one go (`noteFileState`), keeps `savedSlides` on a carousel pick so **Retry** only fetches the rest, keeps a failed **Save anyway** in the picks, and tells an Instagram code that ends in `-12` from slide 12.
 - **1.20.1** fixes partial/stopped Instagram carousel retries, safe ownership-checked **Show in Finder** (plus **Show in Finder** on Recent saves), per-tab **Stop** cancellation, deleted/moved file detection, within-batch duplicate repins, non-destructive backup import (keeping local settings by default with an inline apply option), worker-serialized index reset/import, narrow 420px page layout, automatic test cleanup (`KEEP=1` to keep), LAME LGPL notice, and updated docs.
 - **1.20.0** added Duplicate protection across Pinterest, Instagram, X and YouTube.
 - **1.19.1** added **Stop & Retry**, **Recent saves** (`history.*`), the Obsidian + Luminous Cobalt studio redesign, **Paste YouTube URL**, **Vibe** presets/filters, **Collections** cleanup & live Finder sync, and diagnostics.
@@ -197,10 +200,10 @@ Think iOS Photos: calm, quick and native-looking. Reuse what's here before inven
 | `settings` | The settings page |
 | `v119` | Studio pages, GPU `scaleX` fill, reduced motion, popover Esc, Stop/Retry, Recent saves, Vibe filters, Paste URL, diagnostics |
 | `dedupe`, `dedupe-unit` | Duplicate protection across platforms, tile badges, overrides, Settings toggle & backup sync |
-| `audit` | Carousel partial/stopped retry, safe Show in Finder, per-tab Stop, deleted files, backup settings preservation, within-batch dedupe, 420px layout |
+| `audit` | Carousel partial/stopped retry, safe Show in Finder, per-tab Stop, deleted files, backup settings preservation, within-batch dedupe, many files moved at once, 420px layout |
 | `songs`, `names` | Song matching, and file names (printed for you to read) |
 
-They use live sites, so a failure can be a slow page or a removed post. Run that suite again by itself before you believe it. Not covered: signed-in pages, the browser's permission prompt, and saving to a real board. Ask the owner to check those.
+They use live sites, so a failure can be a slow page or a removed post. Pinterest sends signed-out visitors empty pages when it's asked too often: wait a few minutes, then run `pinterest`, `menu-a` and `menu-b` one at a time. Run that suite again by itself before you believe it. Not covered: signed-in pages, the browser's permission prompt, and saving to a real board. Ask the owner to check those.
 
 ## Shipping a change
 

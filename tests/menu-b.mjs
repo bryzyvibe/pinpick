@@ -29,7 +29,7 @@ const R = `document.getElementById('pinpick-root').shadowRoot`;
 let picked = '';
 for (let tries = 0; tries < 5 && !/selected/.test(picked); tries++) {
   await p.P('Page.navigate', { url: 'https://www.pinterest.com/ideas/?q=ui%20animation' });
-  for (let i = 0; i < 60; i++) { await sleep(300); if (await p.ev(`!!document.getElementById('pinpick-root') && document.querySelectorAll('[data-grid-item] img, [data-test-id=pin] img').length > 5`).catch(() => false)) break; } await sleep(1200);
+  let loaded = false; for (let i = 0; i < 80; i++) { await sleep(300); if (await p.ev(`!!document.getElementById('pinpick-root') && document.querySelectorAll('[data-grid-item] img, [data-test-id=pin] img').length > 5`).catch(() => false)) { loaded = true; break; } } if (!loaded) continue; await sleep(1200);
   await p.ev(`(() => { const m=[...document.querySelectorAll('div')].find(d=>/Welcome to Pinterest/.test(d.textContent) && d.querySelector('input[type=password]') && getComputedStyle(d).position==='fixed'); if (m) m.style.display='none'; document.body.style.overflow='auto'; HTMLMediaElement.prototype.play=function(){return Promise.resolve()}; ${R}.querySelector('[data-act=start]').click(); })()`);
   await sleep(800);
   await p.ev(`${R}.querySelector('[data-act=all]').click()`); await sleep(400);

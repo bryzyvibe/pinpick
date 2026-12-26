@@ -228,6 +228,7 @@ globalThis.PinpickYouTube = (() => {
     for (const [list, adaptive] of [[sd.formats, false], [sd.adaptiveFormats, true]]) {
       for (const f of list || []) {
         if (!f || typeof f.url !== 'string' || !/^https:\/\//.test(f.url)) continue;
+        const clen = Number((f.url.match(/[?&]clen=(\d+)/) || [])[1]) || 0;
         out.push({
           url: f.url,
           mime: String(f.mimeType || ''),
@@ -237,7 +238,7 @@ globalThis.PinpickYouTube = (() => {
           label: f.qualityLabel || '',
           itag: f.itag,
           adaptive,
-          size: Number(f.contentLength) || 0,
+          size: Number(f.contentLength) || clen,
           audioSampleRate: Number(f.audioSampleRate) || 0,
         });
       }
@@ -247,7 +248,14 @@ globalThis.PinpickYouTube = (() => {
 
   const isMp4Video = (f) => /^video\/mp4(?:;|$)/i.test(f.mime);
   const isMp4Audio = (f) => /^audio\/mp4(?:;|$)/i.test(f.mime);
-  const byHeight = (a, b) => b.height - a.height || b.bitrate - a.bitrate;
+  const isAvc1 = (f) => /codecs="[^"]*avc1/i.test(f.mime);
+  // Vertical videos (Shorts) are e.g. 1080x1920 ("1080p") or 2160x3840 ("2160p"), so compare by
+  // the short side when both dimensions are known.
+  const resOf = (f) => {
+    if (f.width > 0 && f.height > 0) return Math.min(f.width, f.height);
+    return f.height || parseInt(f.label, 10) || 0;
+  };
+  const byQuality = (a, b) => resOf(b) - resOf(a) || (isAvc1(b) - isAvc1(a)) || (b.bitrate - a.bitrate);
   const byBitrate = (a, b) => b.bitrate - a.bitrate;
 
   // The sound to encode as MP3: AAC in M4A first (Chrome decodes it everywhere and it is the
@@ -260,39 +268,50 @@ globalThis.PinpickYouTube = (() => {
   }
 
   // The picture and (when possible) its sound for the chosen MP4 quality cap ("max" or a height).
-  // Adaptive MP4 picture goes up to 2160p (AV1); at equal height the higher-bitrate stream wins,
-  // which is normally H.264 for 1080p and below. Sound comes from the best M4A track and is merged
-  // with mux.js. If there is no separate M4A sound, the progressive MP4 (picture + sound) is used.
-  // Best stream at or below the cap. If there is none, take the closest one above it rather than
-  // failing (or unexpectedly taking a much larger stream): the cap is a preference, not a refusal.
+  // Adaptive MP4 picture goes up to 2160p (AV1); at equal resolution H.264 (avc1) wins over AV1,
+  // and `compatible: true` restricts to H.264 (plays in macOS Quick Look & QuickTime on every Mac)
+  // when any H.264 stream exists. When `maxBytes` is set, oversized streams (e.g. >550 MB 4K) step
+  // down automatically to the sharpest stream that fits rather than failing.
   function bestForCap(list, cap) {
-    const under = list.filter((f) => f.height && f.height <= cap).sort(byHeight);
+    const under = list.filter((f) => resOf(f) && resOf(f) <= cap).sort(byQuality);
     if (under.length) return under[0];
-    const above = list.filter((f) => f.height && f.height > cap).sort((a, b) => a.height - b.height || b.bitrate - a.bitrate);
+    const above = list.filter((f) => resOf(f) && resOf(f) > cap).sort((a, b) => resOf(a) - resOf(b) || (isAvc1(b) - isAvc1(a)) || (b.bitrate - a.bitrate));
     if (above.length) return above[0];
     return list.slice().sort(byBitrate)[0] || null;
   }
 
-  function pickMp4(info, quality = 'max') {
+  function pickMp4(info, quality = 'max', { compatible = false, maxBytes = 0 } = {}) {
     const cap = quality === 'max' || !quality ? Infinity : parseInt(quality, 10) || Infinity;
     const all = streams(info);
-    const video = bestForCap(all.filter((f) => isMp4Video(f) && f.adaptive), cap);
+    const adaptiveAll = all.filter((f) => isMp4Video(f) && f.adaptive);
+    const h264 = compatible ? adaptiveAll.filter(isAvc1) : [];
+    const pool = h264.length ? h264 : adaptiveAll;
     const audio = pickAudio(info, { mp4Only: true });
     const fallback = bestForCap(all.filter((f) => isMp4Video(f) && !f.adaptive), cap);
+
+    let video = null;
+    if (maxBytes > 0 && audio) {
+      const fits = pool.filter((f) => !f.size || !audio.size || f.size + audio.size <= maxBytes);
+      if (fits.length) video = bestForCap(fits, cap);
+      else if (fallback && (!fallback.size || fallback.size <= maxBytes)) {
+        return { kind: 'video', url: fallback.url, ext: 'mp4', height: resOf(fallback), itag: fallback.itag };
+      }
+    }
+    if (!video) video = bestForCap(pool, cap);
 
     if (video && audio) {
       return {
         kind: 'mux',
         url: video.url,
         audioUrl: audio.url,
-        height: video.height,
+        height: resOf(video),
         itag: video.itag,
         audioItag: audio.itag,
-        fallback: fallback ? { kind: 'video', url: fallback.url, ext: 'mp4', height: fallback.height, itag: fallback.itag } : null,
+        fallback: fallback ? { kind: 'video', url: fallback.url, ext: 'mp4', height: resOf(fallback), itag: fallback.itag } : null,
       };
     }
-    if (fallback) return { kind: 'video', url: fallback.url, ext: 'mp4', height: fallback.height, itag: fallback.itag };
-    if (video) return { kind: 'silent', url: video.url, ext: 'mp4', height: video.height, itag: video.itag };
+    if (fallback) return { kind: 'video', url: fallback.url, ext: 'mp4', height: resOf(fallback), itag: fallback.itag };
+    if (video) return { kind: 'silent', url: video.url, ext: 'mp4', height: resOf(video), itag: video.itag };
     return null;
   }
 

@@ -165,6 +165,35 @@ ok(
   'bar download of duplicate skips file and shows Save anyway: ' + barDup.count
 );
 
+// Save anyway that fails keeps the pick, so Retry is there, and Retry fetches only what's missing
+await t.b.sw.ev(`(() => {
+  globalThis.__saveOne = saveOne; globalThis.__broken = true; globalThis.__got = [];
+  saveOne = async (i) => { const n = i.part ? i.part[0] : 0; if (__broken && (n === 3 || !n)) throw new Error('network'); __got.push(n); return { kind: 'image', id: null, file: n + '.jpg' }; };
+})()`);
+const barWait = async (what) => { let v = false; for (let i = 0; i < 60 && !v; i++) { await sleep(100); v = await t.p.ev(`(() => { const r = ${R}; const shown = (a) => { const e = r.querySelector('[data-act=' + a + ']'); return !!e && !e.hidden; }; const count = r.querySelector('.count').textContent; return ${what}; })()`); } return v; };
+const beforeRetry = { pinpickSavedIndex: await t.get('pinpickSavedIndex'), pinpickHistory: await t.get('pinpickHistory') };
+await t.click('[data-act=anyway]');
+const retryOffered = await barWait(`shown('retry')`);
+await sleep(300);
+const keptPick = (await t.get('pinpickTray')) || [];
+ok(retryOffered && keptPick.length === 1 && keptPick[0].forceDuplicate === true && !!keptPick[0]._err, 'Save anyway that fails keeps the pick and offers Retry');
+await t.b.sw.ev(`__got.length = 0; 1`);
+const carousel = { id: 'ig-RETRYPOST1', site: 'instagram', code: 'RETRYPOST1', complete: true, pickedAt: Date.now(), isVideo: false, handle: 'demo', topic: 'retry', day: '2026-12-25', forceDuplicate: true, link: 'https://www.instagram.com/p/RETRYPOST1/', slides: [1, 2, 3].map((n) => ({ src: `https://a.cdninstagram.com/${n}.jpg`, isVideo: false })) };
+await t.set({ pinpickTray: [carousel] });
+await sleep(600);
+await t.click('[data-act=download]');
+await barWait(`shown('retry') && /failed/.test(count)`);
+await sleep(300);
+const half = ((await t.get('pinpickTray')) || [])[0] || {};
+await t.b.sw.ev(`__broken = false; 1`);
+await t.click('[data-act=retry]');
+await barWait(`/^Saved 1/.test(count.trim())`);
+await sleep(300);
+const slidesGot = await t.b.sw.ev(`__got.join()`);
+ok((half.savedSlides || []).join() === '1,2' && slidesGot === '1,2,3' && !((await t.get('pinpickTray')) || []).length, 'Retry in the bar fetches only the slide that failed: ' + slidesGot);
+await t.b.sw.ev(`saveOne = __saveOne; 1`);
+await t.set(beforeRetry);
+
 // ---- 7. pinpick:yt-url-mp3 returns { ok: false, duplicate: true, where } for indexed MP3 ----
 const curIdx = (await t.get('pinpickSavedIndex')) || {};
 await t.set({

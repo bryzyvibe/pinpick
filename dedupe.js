@@ -30,15 +30,13 @@ globalThis.PinpickDedupe = (() => {
     return '';
   }
 
-  function igCodeOf(item) {
-    if (!item || typeof item !== 'object') return '';
+  // A post's code can itself end in "-12", just like a slide's id does ("ig-<code>-12"). So the code or
+  // link decides where it's known, and the id is only split when there's nothing else to go on.
+  function igKnownCode(item) {
     const code = String(item.code || '').trim();
     if (/^[A-Za-z0-9_-]{5,}$/.test(code)) return code;
-    for (const v of [item.parentId, item.id]) {
-      const s = String(v || '').trim();
-      const m = s.match(/^ig-([A-Za-z0-9_-]{5,}?)(?:-\d+)?$/);
-      if (m) return m[1];
-    }
+    const parent = String(item.parentId || '').trim().match(/^ig-([A-Za-z0-9_-]{5,})$/);
+    if (parent) return parent[1];
     for (const u of [item.link, item.url]) {
       const m = String(u || '').match(/instagram\.com\/(?:[^/]+\/)?(?:p|reel|reels|tv)\/([A-Za-z0-9_-]{5,})/i);
       if (m) return m[1];
@@ -46,11 +44,22 @@ globalThis.PinpickDedupe = (() => {
     return '';
   }
 
+  // wholePost: the id is a post's, never a slide's.
+  function igCodeOf(item, { wholePost = false } = {}) {
+    if (!item || typeof item !== 'object') return '';
+    const known = igKnownCode(item);
+    if (known) return known;
+    const m = String(item.id || '').trim().match(wholePost ? /^ig-([A-Za-z0-9_-]{5,})$/ : /^ig-([A-Za-z0-9_-]{5,}?)(?:-\d+)?$/);
+    return m ? m[1] : '';
+  }
+
   function igSlideOf(item) {
     if (!item || typeof item !== 'object') return 0;
     if (Array.isArray(item.part) && Number(item.part[0]) > 0) return Number(item.part[0]);
     const id = String(item.id || '').trim();
-    const m = id.match(/^ig-[A-Za-z0-9_-]{5,}?-(\d+)$/);
+    const known = igKnownCode(item);
+    if (known && !id.startsWith(`ig-${known}-`)) return 0;
+    const m = (known ? id.slice(known.length + 3) : id).match(known ? /^-(\d+)$/ : /^ig-[A-Za-z0-9_-]{5,}?-(\d+)$/);
     return m ? Number(m[1]) : 0;
   }
 
@@ -144,7 +153,7 @@ globalThis.PinpickDedupe = (() => {
       if (item.soundUrl && item.sound && item.sound.id) {
         add(`igsound:${String(item.sound.id)}`);
       } else {
-        const code = igCodeOf(item);
+        const code = igCodeOf(item, opts);
         const slide = opts.wholePost ? 0 : igSlideOf(item);
         if (code) add(slide > 0 ? `ig:${code}#${slide}` : `ig:${code}`);
       }

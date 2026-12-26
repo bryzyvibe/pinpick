@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.20.4
+
+- YouTube MP4 downloads now prefer **QuickTime-friendly (H.264)** by default (up to 1080p), so saved videos and Shorts play directly in Finder Quick Look, QuickTime and editors on every Mac instead of saving AV1 files that older Macs can’t preview. You can still opt into 1440p or 4K (AV1) from the format menu or Settings.
+- Very large 4K streams over 550 MB now step down automatically to the sharpest size that fits instead of failing.
+- Fixed vertical YouTube Shorts quality caps (e.g. picking 1080p now keeps 1080×1920 Shorts at full 1080p instead of downgrading them), rescaled muxed audio track duration in MP4 headers, and stopped the toolbar from flashing green when a download fails.
+
+## 1.20.3
+
+- Fixed selecting YouTube Shorts and feed videos in Select mode: hovering over a Short no longer starts YouTube’s inline preview player over the card or opens the Short when you click to select it.
+
+## 1.20.2
+
+- Moving or deleting lots of saved files no longer slows Pinpick down. It notes them all at once, not one by one.
+- **Retry** on a carousel never saves the same slide twice, even after **Save anyway** or with Duplicate protection off.
+- If **Save anyway** fails, the pick stays in your list, so you can press **Retry**.
+- The **Saved** badge now shows on every saved Instagram post. A few never got one because of how their link ends.
+
 ## 1.20.1
 
 - Retrying a failed or stopped Instagram carousel now downloads only the slides that were missed instead of skipping the whole post. For any partial carousel already marked saved by 1.20.0, use **Save anyway** once.

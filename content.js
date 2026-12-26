@@ -120,7 +120,7 @@
       .pinpick-mark, .pinpick-mark svg { transform: none !important; }
       .pinpick-saved.pinpick-dup-pulse { animation: none !important; }
     }
-  `;
+  ` + (S.selectStyle || '');
   document.documentElement.appendChild(pageStyle);
 
   const CHECK_SVG =
@@ -422,6 +422,9 @@
     render();
   }
 
+  // What a save left on a pick: why it failed, and which slides are already done.
+  const stateOf = (it) => `${it._err || ''}|${(it.savedSlides || []).join()}`;
+
   let traySeen = false;
   try {
     chrome.storage.local.get(STORE_KEY).then((res) => {
@@ -433,7 +436,7 @@
       const next = changes[STORE_KEY].newValue || [];
       const same =
         next.length === state.tray.size &&
-        next.every((it) => state.tray.has(it.id) && (state.tray.get(it.id)._err || '') === (it._err || ''));
+        next.every((it) => state.tray.has(it.id) && stateOf(state.tray.get(it.id)) === stateOf(it));
       if (!same) loadTray(next);
     });
   } catch (_) {}
@@ -558,6 +561,7 @@
       stopPreview();
       if (pendingDup && pendingDup.tile) clearPendingDup();
     }
+    if (S.onToggle) S.onToggle(on);
     render();
   }
 
@@ -650,13 +654,49 @@
     tryNext();
   }
 
+  // Sites like YouTube trigger inline hover previews when mouse/pointer hover events reach a card
+  // or its outer wrapper. Stopping propagation in capture phase keeps CSS :hover working for our
+  // Open chip while keeping the site from spawning a preview player over the tile.
+  function isBlockedHoverTarget(node) {
+    if (!node || !node.closest) return false;
+    if (tileFrom(node)) return true;
+    return !!(S.hoverSelector && node.matches && node.matches(S.hoverSelector) && node.querySelector(`[${ID_ATTR}]`));
+  }
+
   window.addEventListener(
     'pointerover',
     (e) => {
-      if (!state.active || drag || fromToolbar(e)) return;
+      if (!state.active || fromToolbar(e)) return;
+      if (S.noPreview && isBlockedHoverTarget(e.target)) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+      if (drag) return;
       const tile = tileFrom(e.target);
       if (tile) startPreview(tile);
       else stopPreview();
+    },
+    true
+  );
+  ['pointerenter', 'mouseover', 'mouseenter', 'mousemove'].forEach((type) => {
+    window.addEventListener(
+      type,
+      (e) => {
+        if (!state.active || !S.noPreview || passThrough || fromToolbar(e)) return;
+        if (!isBlockedHoverTarget(e.target)) return;
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      },
+      true
+    );
+  });
+  window.addEventListener(
+    'play',
+    (e) => {
+      if (!state.active || !S.isSitePreview || !S.isSitePreview(e.target)) return;
+      try {
+        e.target.pause();
+      } catch (_) {}
     },
     true
   );
@@ -744,9 +784,14 @@
   window.addEventListener(
     'pointermove',
     (e) => {
-      if (!drag) return;
-      lastPointer = { x: e.clientX, y: e.clientY };
-      paintAt(e.clientX, e.clientY);
+      if (drag) {
+        lastPointer = { x: e.clientX, y: e.clientY };
+        paintAt(e.clientX, e.clientY);
+      }
+      if (state.active && S.noPreview && !passThrough && !fromToolbar(e) && isBlockedHoverTarget(e.target)) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
     },
     true
   );
@@ -1186,7 +1231,10 @@
         <div class="fsec" data-sec="video">
           <div class="pop-label">MP4 quality</div>
           <div class="fquals vquals" role="group" aria-label="MP4 quality"></div>
-          <div class="cnote">Max keeps the sharpest picture YouTube has. A quality higher than the video has gives you the best it has.</div>
+          <div class="togs">
+            <button class="tog ytcompat" role="switch" aria-checked="true" title="Prefer H.264 so videos play in Finder Quick Look and QuickTime on every Mac"><span>QuickTime-friendly (H.264)</span><i></i></button>
+          </div>
+          <div class="cnote fnote"></div>
         </div>
         <div class="fsec" data-sec="audio" hidden>
           <div class="pop-label">MP3 quality</div>
@@ -1331,7 +1379,9 @@
         return;
       }
       if (dup.items && dup.items.length) {
-        const forced = dup.items.map((it) => ({ ...it, forceDuplicate: true }));
+        const forced = dup.items.map(({ savedSlides, ...it }) => ({ ...it, forceDuplicate: true }));
+        forced.forEach((it) => state.tray.set(it.id, it)); // back in the picks, so a failed one can be retried
+        persist();
         download(forced, { forceDuplicate: true });
       } else if (dup.tile && dup.tile.isConnected) {
         const id = dup.tile.getAttribute(ID_ATTR);
@@ -2084,6 +2134,7 @@
     place: '',
     ytFormat: 'mp4',
     ytVideoQuality: 'max',
+    ytCompatible: true,
     ytAudioQuality: '320',
     skipDuplicates: true,
   };
@@ -2125,6 +2176,7 @@
       place: st.place || '',
       ytFormat: st.ytFormat === 'mp3' ? 'mp3' : 'mp4',
       ytVideoQuality: st.ytVideoQuality || 'max',
+      ytCompatible: st.ytCompatible !== false,
       ytAudioQuality: st.ytAudioQuality || '320',
       skipDuplicates: st.skipDuplicates !== false,
     };
@@ -2350,6 +2402,8 @@
   const fAudio = fpop.querySelector('.fsec[data-sec="audio"]');
   const fVQuals = fpop.querySelector('.vquals');
   const fAQuals = fpop.querySelector('.aquals');
+  const fCompat = fpop.querySelector('.ytcompat');
+  const fNote = fpop.querySelector('.fnote');
   const fN = $('.fpop-n');
   const fmtName = btn.fmt.querySelector('.fname');
   const V_QUALS = [
@@ -2403,6 +2457,13 @@
       ([value, label, title]) =>
         `<button data-q="${value}" class="${aq === value ? 'sel' : ''}" aria-pressed="${aq === value}" title="${escHtml(title)}">${escHtml(label)}</button>`
     ).join('');
+    const compat = destPrefs.ytCompatible !== false;
+    if (fCompat) fCompat.setAttribute('aria-checked', String(compat));
+    if (fNote) {
+      fNote.textContent = compat
+        ? 'Plays in Finder Quick Look, QuickTime & editors everywhere (H.264, up to 1080p).'
+        : 'Allows 1440p & 4K (AV1). Plays in Quick Look on M3+ Macs, or in VLC / IINA.';
+    }
     fVideo.hidden = fmt !== 'mp4';
     fAudio.hidden = fmt !== 'mp3';
   }
@@ -2424,8 +2485,19 @@
   });
   fVQuals.addEventListener('click', (e) => {
     const b = e.target.closest('button');
-    if (b && b.dataset.q) patchSettings(() => ({ ytVideoQuality: b.dataset.q }));
+    if (!b || !b.dataset.q) return;
+    const q = b.dataset.q;
+    patchSettings(() => (q === '2160' || q === '1440' ? { ytVideoQuality: q, ytCompatible: false } : { ytVideoQuality: q }));
   });
+  if (fCompat) {
+    fCompat.addEventListener('click', () => {
+      const next = destPrefs.ytCompatible === false;
+      patchSettings((st) => ({
+        ytCompatible: next,
+        ...(next && (st.ytVideoQuality === '2160' || st.ytVideoQuality === '1440') ? { ytVideoQuality: 'max' } : {}),
+      }));
+    });
+  }
   fAQuals.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (b && b.dataset.q) patchSettings(() => ({ ytAudioQuality: b.dataset.q }));
@@ -2632,6 +2704,11 @@
         const it = state.tray.get(id);
         if (it) it._err = (res.errors && res.errors[id]) || res.error || 'Could not save';
       });
+      // Part of a carousel is saved: Retry only needs the other slides.
+      Object.entries(res.savedSlides || {}).forEach(([id, slides]) => {
+        const it = state.tray.get(id);
+        if (it) it.savedSlides = [...new Set([...(it.savedSlides || []), ...slides])];
+      });
       loadTray([...state.tray.values()]);
       persist();
 
@@ -2650,7 +2727,7 @@
         return;
       }
 
-      if (res.cancelled) {
+      if (res.cancelled || !res.saved || res.failed) {
         fill.style.transform = 'scaleX(0)';
       } else {
         fill.style.transform = 'scaleX(1)';

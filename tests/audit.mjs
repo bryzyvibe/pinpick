@@ -130,6 +130,32 @@ const a1Stop = await inWorker(`
 `);
 ok(a1Stop.cancelled && JSON.stringify(a1Stop.retrySlides) === '[2,3]' && a1Stop.retrySaved === 2, 'A1 stopped carousel resumes only unsaved slides 2 and 3');
 
+// Retry after Save anyway, or with Duplicate protection off: finished slides aren't saved again
+const again = await inWorker(`
+  const run = async (code, forced) => {
+    const pick = { id: 'ig-' + code, site: 'instagram', code, complete: true, pickedAt: Date.now(), isVideo: false, handle: 'demo', topic: 'audit', day: '2026-12-25', link: 'https://www.instagram.com/p/' + code + '/', slides: [1, 2, 3].map((n) => ({ src: 'https://a.cdninstagram.com/' + n + '.jpg', isVideo: false })), ...(forced ? { forceDuplicate: true } : {}) };
+    let broken = true;
+    const got = [];
+    saveOne = async (i) => {
+      if (broken && i.part[0] === 3) throw new Error('network');
+      got.push(i.part[0]);
+      return { kind: 'image', id: null, file: i.part[0] + '.jpg' };
+    };
+    const first = await saveBatch({ items: [structuredClone(pick)] }, null);
+    broken = false;
+    const retry = await saveBatch({ items: [{ ...structuredClone(pick), savedSlides: (first.savedSlides || {})[pick.id] }] }, null);
+    return { got, done: retry.savedIds.includes(pick.id), whole: !!PinpickDedupe.find(await getSavedIndex(), { id: pick.id, site: 'instagram' }, { wholePost: true }) };
+  };
+  const forced = await run('FORCEDPOST1', true);
+  const s = await getSettings();
+  await chrome.storage.local.set({ pinpickSettings: { ...s, skipDuplicates: false } });
+  const off = await run('PROTECTOFF1', false);
+  await chrome.storage.local.set({ pinpickSettings: s });
+  return { forced, off };
+`);
+ok(again.forced.got.join() === '1,2,3' && again.forced.done && again.forced.whole, 'Retry after Save anyway fetches only the missing slide: ' + again.forced.got);
+ok(again.off.got.join() === '1,2,3' && again.off.done, 'Retry with Duplicate protection off fetches only the missing slide: ' + again.off.got);
+
 // ---- A2 & B1: Show in Finder safety, backup downloadId stripping, settings preservation & damaged JSON ----
 await inPage(tabA, `const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['x'])); a.download = 'tax-return.txt'; a.click();`);
 await sleep(900);
@@ -239,6 +265,25 @@ const a4 = await inWorker(`
   return { saved: r.saved, skipped: r.skipped, missing: (r.skippedInfo || []).some((i) => i.missing) };
 `);
 ok(a4.saved === 1 || a4.missing, 'A4 deleted file is saved again or marked missing in skippedInfo');
+
+// Moving a folder: many files go at once, and the memory is rewritten a few times, not once per file
+const moved = await inWorker(`
+  const index = {};
+  for (let i = 0; i < 300; i++) index['x:moved' + i] = { file: i + '.jpg', folder: 'X Posts', at: Date.now(), site: 'x', kind: 'image', downloadId: 500000 + i };
+  await chrome.storage.local.set({ pinpickSavedIndex: index });
+  let writes = 0;
+  const count = (c) => { if (c.pinpickSavedIndex) writes++; };
+  chrome.storage.onChanged.addListener(count);
+  const missing = async () => Object.values((await chrome.storage.local.get('pinpickSavedIndex')).pinpickSavedIndex).filter((r) => r.missing).length;
+  const settle = async (want) => { for (let i = 0; i < 60 && (await missing()) !== want; i++) await new Promise((r) => setTimeout(r, 100)); return missing(); };
+  for (let i = 0; i < 300; i++) { chrome.downloads.onChanged.dispatch({ id: 500000 + i, exists: { current: false } }); if (i % 10 === 0) await new Promise((r) => setTimeout(r, 20)); }
+  const gone = await settle(300);
+  for (let i = 0; i < 100; i++) chrome.downloads.onChanged.dispatch({ id: 500000 + i, exists: { current: true } });
+  const left = await settle(200);
+  chrome.storage.onChanged.removeListener(count);
+  return { gone, left, writes };
+`);
+ok(moved.gone === 300 && moved.left === 200 && moved.writes <= 4, 'moving 300 files is noted in a few writes, and undone when they come back: ' + JSON.stringify(moved));
 
 // ---- B2: Same picture twice in one batch ----
 const b2 = await inWorker(`

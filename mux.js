@@ -119,11 +119,27 @@
     return { b, ftyp, moov, trak, mvex, trackId, frags };
   }
 
-  // Rewrite every track_ID reference inside a copied trak / trex / moof.
-  function retrackTrak(bytes, newId) {
+  // Rewrite track_ID and rescale tkhd duration into the video movie's timescale (ISO 14496-12).
+  function retrackTrak(bytes, newId, fromTs, toTs) {
     const trak = boxes(bytes)[0];
     const tkhd = child(bytes, trak, 'tkhd');
-    setU32(bytes, tkhdTrackIdOffset(bytes, tkhd), newId);
+    const idOff = tkhdTrackIdOffset(bytes, tkhd);
+    setU32(bytes, idOff, newId);
+    if (fromTs && toTs && fromTs !== toTs) {
+      const v1 = fullBoxVersion(bytes, tkhd) === 1;
+      const durOff = idOff + 8; // skip track_ID(4) + reserved(4)
+      if (v1) {
+        const dur = u32(bytes, durOff) * 2 ** 32 + u32(bytes, durOff + 4);
+        if (dur > 0) {
+          const scaled = Math.round((dur / fromTs) * toTs);
+          setU32(bytes, durOff, Math.floor(scaled / 2 ** 32));
+          setU32(bytes, durOff + 4, scaled >>> 0);
+        }
+      } else {
+        const dur = u32(bytes, durOff);
+        if (dur > 0) setU32(bytes, durOff, Math.min(0xffffffff, Math.round((dur / fromTs) * toTs)));
+      }
+    }
   }
   function retrackTrex(bytes, newId) {
     const trex = boxes(bytes)[0];
@@ -149,6 +165,9 @@
     const audioId = A.trackId === V.trackId ? V.trackId + 1 : A.trackId;
 
     // ---- moov: video's moov with the audio trak and trex added ----
+    const tsOf = (b, mv) => (mv ? u32(b, mv.start + mv.header + 4 + (fullBoxVersion(b, mv) === 1 ? 16 : 8)) : 0);
+    const vMvhd = child(vb, V.moov, 'mvhd');
+    const aMvhd = child(ab, A.moov, 'mvhd');
     const moovParts = [];
     for (const c of children(vb, V.moov)) {
       if (c.type === 'mvhd') {
@@ -159,7 +178,7 @@
       } else if (c.type === 'trak') {
         moovParts.push(slice(vb, c));
         const atrak = slice(ab, A.trak);
-        retrackTrak(atrak, audioId);
+        retrackTrak(atrak, audioId, tsOf(ab, aMvhd), tsOf(vb, vMvhd));
         moovParts.push(atrak);
       } else if (c.type === 'mvex') {
         const mvexParts = [];
@@ -172,9 +191,6 @@
         if (mehdV) {
           const mehd = slice(vb, mehdV);
           const aMehd = A.mvex && child(ab, A.mvex, 'mehd');
-          const vMvhd = child(vb, V.moov, 'mvhd');
-          const aMvhd = child(ab, A.moov, 'mvhd');
-          const tsOf = (b, mv) => u32(b, mv.start + mv.header + 4 + (fullBoxVersion(b, mv) === 1 ? 16 : 8));
           const durOf = (b, box) =>
             fullBoxVersion(b, box) === 1
               ? u32(b, box.start + box.header + 4) * 2 ** 32 + u32(b, box.start + box.header + 8)

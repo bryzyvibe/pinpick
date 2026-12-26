@@ -12,7 +12,8 @@ T=$(cd "$(dirname "$0")" && pwd)
 SRC=${SRC:-$(dirname "$T")}
 CHROME=${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/pinpick-tests.XXXXXX")
-ALL="songs names dedupe-unit audit pinterest menu-a menu-b settings x youtube instagram-grid instagram-reel instagram-car instagram-reels sound-files picks sounds v119 dedupe"
+# Five run at a time. The three on Pinterest are kept apart: asked by several at once, it sends empty pages.
+ALL="songs names dedupe-unit audit pinterest settings x youtube instagram-grid menu-a instagram-reel instagram-car instagram-reels sound-files menu-b picks sounds v119 dedupe"
 
 cleanup_browsers() {
   pkill -f "user-data-dir=$OUT/" 2>/dev/null || true

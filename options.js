@@ -1,5 +1,5 @@
 // Pinpick settings page: folder name, collections, sites and subfolder layout, stored in chrome.storage.local.
-const DEFAULTS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', rootYouTube: 'YouTube', soundFiles: true, skipDuplicates: true, layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false, ytFormat: 'mp4', ytVideoQuality: 'max', ytAudioQuality: '320' };
+const DEFAULTS = { root: 'Pinterest Pins', rootX: 'X Posts', rootInstagram: 'Instagram', rootYouTube: 'YouTube', soundFiles: true, skipDuplicates: true, layout: 'search-date', collection: '', collections: [], boardSecret: true, boardAuto: false, ytFormat: 'mp4', ytVideoQuality: 'max', ytCompatible: true, ytAudioQuality: '320' };
 const $ = (id) => document.getElementById(id);
 const rootInput = $('root');
 const preview = $('preview');
@@ -193,6 +193,7 @@ function render() {
   document.querySelectorAll('input[name=ytFormat]').forEach((r) => (r.checked = r.value === (settings.ytFormat || 'mp4')));
   document.querySelectorAll('input[name=ytVideoQuality]').forEach((r) => (r.checked = r.value === (settings.ytVideoQuality || 'max')));
   document.querySelectorAll('input[name=ytAudioQuality]').forEach((r) => (r.checked = r.value === (settings.ytAudioQuality || '320')));
+  $('ytCompatible').checked = settings.ytCompatible !== false;
   $('ytVideoQualityRow').hidden = (settings.ytFormat || 'mp4') !== 'mp4';
   $('ytAudioQualityRow').hidden = (settings.ytFormat || 'mp4') !== 'mp3';
   renderCollections();
@@ -350,11 +351,20 @@ $('resetDedupeYes').addEventListener('click', async () => {
     r.addEventListener('change', () => {
       if (!r.checked) return;
       settings[name] = r.value;
+      if (name === 'ytVideoQuality' && (r.value === '2160' || r.value === '1440')) settings.ytCompatible = false;
       render();
       save();
     })
   )
 );
+$('ytCompatible').addEventListener('change', () => {
+  settings.ytCompatible = $('ytCompatible').checked;
+  if (settings.ytCompatible && (settings.ytVideoQuality === '2160' || settings.ytVideoQuality === '1440')) {
+    settings.ytVideoQuality = 'max';
+  }
+  render();
+  save();
+});
 $('open').addEventListener('click', () => {
   showFolderError('');
   chrome.runtime.sendMessage({ type: 'pinpick:reveal', downloadId: null, from: 'folder' });
@@ -422,7 +432,7 @@ const SETTINGS_ENUMS = {
   ytVideoQuality: ['max', '2160', '1440', '1080', '720', '480', '360'],
   ytAudioQuality: ['320', '256', '192', '128'],
 };
-const SETTINGS_BOOLS = ['boardSecret', 'boardAuto', 'soundFiles', 'skipDuplicates'];
+const SETTINGS_BOOLS = ['boardSecret', 'boardAuto', 'soundFiles', 'skipDuplicates', 'ytCompatible'];
 
 function isPlainObj(x) {
   return x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -811,6 +821,7 @@ $('copyDiag').addEventListener('click', async () => {
       skipDuplicates: settings.skipDuplicates !== false,
       ytFormat: settings.ytFormat || 'mp4',
       ytVideoQuality: settings.ytVideoQuality || 'max',
+      ytCompatible: settings.ytCompatible !== false,
       ytAudioQuality: settings.ytAudioQuality || '320',
     },
     log: logEntries,

@@ -75,7 +75,14 @@ ok(!!D.find(idx, { id: 'ig-DhQ29Qit7Zu' }), 'Instagram matches grid id ig-<code>
 eq(D.keysFor({ id: 'ig-DhQ29Qit7Zu-2', site: 'instagram', code: 'DhQ29Qit7Zu', part: [2, 3] }), ['ig:DhQ29Qit7Zu#2'], 'Instagram carousel slide gets its own ig:<code>#<slide> key');
 eq(D.keysFor({ id: 'ig-DhQ29Qit7Zu-2', site: 'instagram' }), ['ig:DhQ29Qit7Zu#2'], 'Instagram slide id ig-<code>-2 gets its own slide key');
 ok(D.find(idx, { id: 'ig-DhQ29Qit7Zu-2', site: 'instagram' }) === null, 'Saving whole post does not collide with an unrecorded slide key');
-ok(!!D.find(idx, { id: 'ig-DhQ29Qit7Zu-2', site: 'instagram' }, { wholePost: true }), 'wholePost option matches post key ig:<code>');
+ok(!!D.find(idx, { id: 'ig-DhQ29Qit7Zu', site: 'instagram' }, { wholePost: true }), 'wholePost option matches post key ig:<code>');
+// A post's own code can end in "-12", which looks just like slide 12.
+const dashed = { id: 'ig-DAbCdEfGh-12', site: 'instagram', code: 'DAbCdEfGh-12', link: 'https://www.instagram.com/p/DAbCdEfGh-12/' };
+const { code: _code, ...dashedLinkOnly } = dashed;
+eq(D.keysFor(dashed), ['ig:DAbCdEfGh-12'], 'a code ending in -12 is a post, not slide 12');
+eq(D.keysFor(dashedLinkOnly), ['ig:DAbCdEfGh-12'], 'the link settles it when there is no code, as in Recent saves');
+eq(D.keysFor({ ...dashed, id: 'ig-DAbCdEfGh-12-3' }), ['ig:DAbCdEfGh-12#3'], 'a slide of that post still gets its own key');
+ok(!!D.find(D.record({}, dashed, { file: 'a.jpg' }), { id: dashed.id, site: 'instagram' }, { wholePost: true }), 'its tile shows the Saved badge');
 const slideOnlyIdx = D.record({}, { id: 'ig-CAROUSEL01-1', site: 'instagram', code: 'CAROUSEL01', part: [1, 3] }, { file: '01 slide.jpg', folder: 'Instagram/Test', at: 1700000001500 });
 ok(D.find(slideOnlyIdx, { id: 'ig-CAROUSEL01', site: 'instagram', code: 'CAROUSEL01' }) === null, 'Saving one slide does not mark the whole carousel as saved');
 ok(!!D.find(slideOnlyIdx, { id: 'ig-CAROUSEL01-1', site: 'instagram', code: 'CAROUSEL01', part: [1, 3] }), 'Saved slide matches its own key on retry');

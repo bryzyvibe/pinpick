@@ -36,7 +36,31 @@ for (const [q, height, itag] of [['1080', 1080, 137], ['720', 720, 136], ['480',
   const p = Y.pickMp4(info, q);
   ok(p.kind === 'mux' && p.height === height && p.itag === itag, `quality cap ${q} picks ${height}p`);
 }
-ok(Y.pickMp4(info, '1080').itag === 137, 'same-height tie prefers the higher-bitrate H.264 stream');
+ok(Y.pickMp4(info, '1080').itag === 137, 'same-height tie prefers H.264 over AV1');
+const compatMax = Y.pickMp4(info, 'max', { compatible: true });
+ok(compatMax.kind === 'mux' && compatMax.height === 1080 && compatMax.itag === 137, 'compatible mode picks 1080p H.264 instead of 4K AV1');
+const verticalShort = {
+  streamingData: {
+    adaptiveFormats: [
+      { itag: 401, url: 'https://media.example/401.mp4', mimeType: 'video/mp4; codecs="av01.0.12M.08"', width: 2160, height: 3840, bitrate: 15000000 },
+      { itag: 137, url: 'https://media.example/137.mp4', mimeType: 'video/mp4; codecs="avc1.640028"', width: 1080, height: 1920, bitrate: 3500000 },
+      { itag: 135, url: 'https://media.example/135.mp4', mimeType: 'video/mp4; codecs="avc1.4D401F"', width: 480, height: 854, bitrate: 900000 },
+      audio(),
+    ],
+  },
+};
+ok(Y.pickMp4(verticalShort, '1080').itag === 137 && Y.pickMp4(verticalShort, '1080').height === 1080, 'vertical 1080x1920 Short matches 1080p cap by short side');
+ok(Y.pickMp4(verticalShort, 'max', { compatible: true }).itag === 137, 'vertical Short in compatible mode picks 1080p H.264');
+const oversized4k = {
+  streamingData: {
+    adaptiveFormats: [
+      { itag: 401, url: 'https://media.example/401.mp4?clen=620000000', mimeType: 'video/mp4; codecs="av01.0.12M.08"', width: 3840, height: 2160, bitrate: 17000000, contentLength: '620000000' },
+      { itag: 137, url: 'https://media.example/137.mp4?clen=90000000', mimeType: 'video/mp4; codecs="avc1.640028"', width: 1920, height: 1080, bitrate: 4000000, contentLength: '90000000' },
+      { ...audio(), contentLength: '10000000' },
+    ],
+  },
+};
+ok(Y.pickMp4(oversized4k, 'max', { maxBytes: 550 * 1024 * 1024 }).itag === 137, 'oversized >550 MB 4K stream steps down automatically instead of failing');
 ok(Y.pickMp4(info, '240').height === 360, 'with nothing under the cap, use the closest stream above it');
 ok(Y.pickMp4({ streamingData: { formats: info.streamingData.formats, adaptiveFormats: [video(1080, 137)] } }, 'max').kind === 'video', 'without separate sound, use progressive MP4');
 ok(Y.pickMp4({ streamingData: { adaptiveFormats: [video(1080, 137)] } }, 'max').kind === 'silent', 'without sound or progressive MP4, save silent video');
@@ -139,16 +163,35 @@ const settings = () => t.get('pinpickSettings');
 
 await t.click('[data-act=start]'); await sleep(800);
 const ids = await tileIds();
-ok(ids.length === 4 && ['AAAAAAAAAAA', 'BBBBBBBBBBB', 'CCCCCCCCCCC', 'DDDDDDDDDDD'].every((id) => ids.includes('yt-' + id)), 'cards found: watch, lockup, Shorts and playlist row');
+ok(ids.length === 5 && ['AAAAAAAAAAA', 'BBBBBBBBBBB', 'CCCCCCCCCCC', 'DDDDDDDDDDD', 'IIIIIIIIIII'].every((id) => ids.includes('yt-' + id)), 'cards found: watch, lockup, Shorts (v1 and v2) and playlist row');
 ok(!ids.some((id) => /EEEEEEEEEEE|GGGGGGGGGGG|FFFFFFFFFFF|HHHHHHHHHHH/.test(id)), 'ads, mixes and playlists are not pickable');
+
+// Hovering a Shorts card in select mode must not trigger YouTube's inline preview overlay or steal clicks.
+const shortRect = await t.p.ev(`(() => { const r = document.querySelector('#short-v2 ytm-shorts-lockup-view-model').getBoundingClientRect(); return JSON.stringify({ x: Math.round(r.left + r.width / 2), y: Math.round(r.top + 80) }); })()`).then(JSON.parse);
+await t.p.P('Input.dispatchMouseEvent', { type: 'mouseMoved', x: shortRect.x, y: shortRect.y });
+await sleep(250);
+const hoverCheck = await t.p.ev(`JSON.stringify({ hits: window.__ytPreviewHits, active: document.querySelector('ytd-video-preview').classList.contains('ytdVideoPreviewActive'), display: getComputedStyle(document.querySelector('ytd-video-preview')).display })`).then(JSON.parse);
+ok(hoverCheck.hits === 0 && !hoverCheck.active && hoverCheck.display === 'none', 'hovering a Short in select mode does not wake YouTube inline preview');
+// Even if YouTube's preview overlay is forced active (e.g. already open before select mode), CSS hides it and clicks select the Short.
+await t.p.ev(`(() => { const p = document.querySelector('ytd-video-preview'); const r = document.querySelector('#short-v2').getBoundingClientRect(); Object.assign(p.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' }); p.classList.add('ytdVideoPreviewActive'); })()`);
+await t.p.P('Input.dispatchMouseEvent', { type: 'mousePressed', x: shortRect.x, y: shortRect.y, button: 'left', clickCount: 1 });
+await t.p.P('Input.dispatchMouseEvent', { type: 'mouseReleased', x: shortRect.x, y: shortRect.y, button: 'left', clickCount: 1 });
+await sleep(300);
+ok((await t.get('pinpickTray')).some((i) => i.videoId === 'IIIIIIIIIII') && (await t.p.ev(`window.__ytPreviewNavigated`)) === 0, 'clicking a hovered Short selects it instead of opening YouTube preview link');
+// Deselect it so Select all below exercises the full tray selection cleanly.
+await t.p.P('Input.dispatchMouseEvent', { type: 'mousePressed', x: shortRect.x, y: shortRect.y, button: 'left', clickCount: 1 });
+await t.p.P('Input.dispatchMouseEvent', { type: 'mouseReleased', x: shortRect.x, y: shortRect.y, button: 'left', clickCount: 1 });
+await sleep(250);
+
 ok(await t.p.ev(`${R}.querySelector('[data-act=format]').hidden`) === false, 'format chip shows in YouTube select mode');
 ok(await t.p.ev(`${R}.querySelector('[data-act=addpin]').hidden`) === true, 'no Add this video on search');
 await t.click('[data-act=all]'); await sleep(700);
 let tray = await t.get('pinpickTray');
-ok(tray.length === 4 && tray.every((i) => i.site === 'youtube' && i.isVideo && i.videoId && i.src.includes('i.ytimg.com')), 'four YouTube picks with thumbnails');
+ok(tray.length === 5 && tray.every((i) => i.site === 'youtube' && i.isVideo && i.videoId && i.src.includes('i.ytimg.com')), 'five YouTube picks with thumbnails');
 ok(tray.find((i) => i.videoId === 'AAAAAAAAAAA').title === 'Normal fixture video' && tray.find((i) => i.videoId === 'AAAAAAAAAAA').handle === 'normal', 'normal card title and channel');
 ok(tray.find((i) => i.videoId === 'BBBBBBBBBBB').title === 'Lockup fixture video' && tray.find((i) => i.videoId === 'BBBBBBBBBBB').channel === 'Lockup channel', 'lockup title and channel');
 ok(tray.find((i) => i.videoId === 'CCCCCCCCCCC').title === 'Short fixture video', 'Shorts title');
+ok(tray.find((i) => i.videoId === 'IIIIIIIIIII').title === 'Home shelf Short', 'Home shelf Shorts v2 title');
 ok(tray.find((i) => i.videoId === 'DDDDDDDDDDD').title === 'Playlist row fixture', 'playlist row title');
 ok((await site(`PinpickSite.topicFromUrl('https://www.youtube.com/results?search_query=cats')`)) === 'cats', 'topic: search');
 ok((await site(`PinpickSite.topicFromUrl('https://www.youtube.com/@fixture/videos')`)) === '@fixture', 'topic: channel');
@@ -171,6 +214,11 @@ await t.p.ev(`window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: tr
 ok(await t.p.ev(`${R}.querySelector('.fpop').hidden`), 'clicking outside closes format popover');
 
 await t.click('[data-act=format]'); await sleep(150);
+ok(await t.p.ev(`${R}.querySelector('.ytcompat').getAttribute('aria-checked') === 'true'`), 'QuickTime-friendly H.264 defaults on');
+await t.p.ev(`${R}.querySelector('.vquals [data-q="2160"]').click()`); await sleep(350);
+ok((await settings()).ytVideoQuality === '2160' && (await settings()).ytCompatible === false && (await fmt()) === 'MP4 4K', 'picking 4K switches QuickTime-friendly off');
+await t.p.ev(`${R}.querySelector('.ytcompat').click()`); await sleep(350);
+ok((await settings()).ytCompatible === true && (await settings()).ytVideoQuality === 'max' && (await fmt()) === 'MP4 Max', 'turning QuickTime-friendly back on resets 4K to Max');
 await t.p.ev(`${R}.querySelector('.vquals [data-q="1080"]').click()`); await sleep(350);
 ok((await settings()).ytVideoQuality === '1080' && (await fmt()) === 'MP4 1080p', 'MP4 quality saves and updates the chip');
 await t.p.ev(`${R}.querySelector('.fmts [data-fmt="mp3"]').click()`); await sleep(350);
@@ -272,15 +320,15 @@ ok(await off.ev(`URL.__revoked.includes(${JSON.stringify(done.url)})`), 'blob UR
 
 // A YouTube pick is still visible, with its picture, on another site.
 const other = await t.b.tab('https://www.pinterest.com/ideas/?q=ui%20animation'); await sleep(3500);
-ok(await other.ev(`!${R}.querySelector('[data-act=format]').hidden && /4.*YouTube/.test(${R}.querySelector('.count').textContent)`), 'format chip and YouTube source show on another site');
+ok(await other.ev(`!${R}.querySelector('[data-act=format]').hidden && /5.*YouTube/.test(${R}.querySelector('.count').textContent)`), 'format chip and YouTube source show on another site');
 await other.ev(`${R}.querySelector('.count').click()`);
 let groups;
 for (let i = 0; i < 32; i++) {
   groups = await other.ev(`JSON.stringify({ groups: [...${R}.querySelectorAll('.where')].map(x => x.textContent), imgs: [...${R}.querySelectorAll('.tpick img')].map(i => i.naturalWidth > 0) })`).then(JSON.parse);
-  if (groups.imgs.length === 4 && groups.imgs.every(Boolean)) break;
+  if (groups.imgs.length === 5 && groups.imgs.every(Boolean)) break;
   await sleep(250);
 }
-ok(groups.groups.some((g) => /YouTube/.test(g)) && groups.imgs.length === 4 && groups.imgs.every(Boolean), 'Your picks shows YouTube thumbnails on another site');
+ok(groups.groups.some((g) => /YouTube/.test(g)) && groups.imgs.length === 5 && groups.imgs.every(Boolean), 'Your picks shows YouTube thumbnails on another site');
 await t.b.shot(other, D + '/youtube-cross-site.jpg');
 
 // Add the video on its own watch page.
