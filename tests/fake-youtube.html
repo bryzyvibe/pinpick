@@ -3,11 +3,14 @@
 <title>fixture - YouTube</title>
 <style>
   body { margin: 0; font: 14px sans-serif; background: #111; color: #eee; }
-  ytd-video-renderer, yt-lockup-view-model, ytd-shorts-lockup-view-model, ytd-playlist-video-renderer, ytd-playlist-renderer, ytd-ad-slot-renderer { display: block; width: 360px; margin: 14px; }
+  ytd-video-renderer, yt-lockup-view-model, ytd-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytm-shorts-lockup-view-model, ytd-playlist-video-renderer, ytd-playlist-renderer, ytd-ad-slot-renderer { display: block; width: 360px; margin: 14px; }
   ytd-thumbnail, yt-thumbnail-view-model, yt-image { display: block; width: 320px; height: 180px; }
   img { display: block; width: 320px; height: 180px; object-fit: cover; }
   h3 { margin: 6px 0; }
   ytd-watch-metadata { display: block; margin: 14px; }
+  ytd-video-preview { display: none; position: fixed; z-index: 2000; background: rgba(0,0,0,.9); }
+  ytd-video-preview.ytdVideoPreviewActive { display: flex; }
+  ytd-video-preview a { display: block; width: 100%; height: 100%; }
 </style>
 
 <ytd-watch-metadata>
@@ -32,6 +35,42 @@
   <a href="/shorts/CCCCCCCCCCC"><yt-thumbnail-view-model><img src="https://i.ytimg.com/vi/CCCCCCCCCCC/hqdefault.jpg" alt=""></yt-thumbnail-view-model></a>
   <h3 title="Short fixture video"><a href="/shorts/CCCCCCCCCCC">Short fixture video</a></h3>
 </ytd-shorts-lockup-view-model>
+
+<ytm-shorts-lockup-view-model-v2 id="short-v2">
+  <ytm-shorts-lockup-view-model class="shortsLockupViewModelHost">
+    <a class="shortsLockupViewModelHostEndpoint reel-item-endpoint" href="/shorts/IIIIIIIIIII"><yt-thumbnail-view-model><img src="https://i.ytimg.com/vi/IIIIIIIIIII/hqdefault.jpg" alt=""></yt-thumbnail-view-model></a>
+    <h3 class="shortsLockupViewModelHostMetadataTitle"><a class="shortsLockupViewModelHostEndpoint" href="/shorts/IIIIIIIIIII">Home shelf Short</a></h3>
+  </ytm-shorts-lockup-view-model>
+</ytm-shorts-lockup-view-model-v2>
+
+<div id="video-preview">
+  <ytd-video-preview class="ytdVideoPreviewHost">
+    <a class="ytdVideoPreviewMediaContainerLink" href="/shorts/IIIIIIIIIII">
+      <div id="inline-preview-player"><video muted loop></video></div>
+    </a>
+  </ytd-video-preview>
+</div>
+<script>
+  window.__ytPreviewHits = 0;
+  window.__ytPreviewNavigated = 0;
+  const previewEl = document.querySelector('ytd-video-preview');
+  const previewLink = previewEl.querySelector('a');
+  previewLink.addEventListener('click', (e) => { e.preventDefault(); window.__ytPreviewNavigated++; });
+  const shortHost = document.querySelector('#short-v2');
+  const showPreview = () => {
+    window.__ytPreviewHits++;
+    const r = shortHost.getBoundingClientRect();
+    previewEl.style.left = r.left + 'px';
+    previewEl.style.top = r.top + 'px';
+    previewEl.style.width = r.width + 'px';
+    previewEl.style.height = r.height + 'px';
+    previewEl.classList.add('ytdVideoPreviewActive');
+  };
+  ['mouseover', 'mouseenter', 'pointerover', 'pointerenter'].forEach((t) => {
+    shortHost.addEventListener(t, showPreview);
+    shortHost.firstElementChild.addEventListener(t, showPreview);
+  });
+</script>
 
 <ytd-playlist-video-renderer id="playlist-row">
   <ytd-thumbnail><a id="thumbnail" href="/watch?v=DDDDDDDDDDD&list=PLfixture"><img src="https://i.ytimg.com/vi/DDDDDDDDDDD/hqdefault.jpg" alt=""></ytd-thumbnail>

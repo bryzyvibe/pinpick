@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.20.3
+
+- Fixed selecting YouTube Shorts and feed videos in Select mode: hovering over a Short no longer starts YouTube’s inline preview player over the card or opens the Short when you click to select it.
+
 ## 1.20.2
 
 - Moving or deleting lots of saved files no longer slows Pinpick down. It notes them all at once, not one by one.

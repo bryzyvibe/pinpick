@@ -120,7 +120,7 @@
       .pinpick-mark, .pinpick-mark svg { transform: none !important; }
       .pinpick-saved.pinpick-dup-pulse { animation: none !important; }
     }
-  `;
+  ` + (S.selectStyle || '');
   document.documentElement.appendChild(pageStyle);
 
   const CHECK_SVG =
@@ -561,6 +561,7 @@
       stopPreview();
       if (pendingDup && pendingDup.tile) clearPendingDup();
     }
+    if (S.onToggle) S.onToggle(on);
     render();
   }
 
@@ -653,13 +654,49 @@
     tryNext();
   }
 
+  // Sites like YouTube trigger inline hover previews when mouse/pointer hover events reach a card
+  // or its outer wrapper. Stopping propagation in capture phase keeps CSS :hover working for our
+  // Open chip while keeping the site from spawning a preview player over the tile.
+  function isBlockedHoverTarget(node) {
+    if (!node || !node.closest) return false;
+    if (tileFrom(node)) return true;
+    return !!(S.hoverSelector && node.matches && node.matches(S.hoverSelector) && node.querySelector(`[${ID_ATTR}]`));
+  }
+
   window.addEventListener(
     'pointerover',
     (e) => {
-      if (!state.active || drag || fromToolbar(e)) return;
+      if (!state.active || fromToolbar(e)) return;
+      if (S.noPreview && isBlockedHoverTarget(e.target)) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+      if (drag) return;
       const tile = tileFrom(e.target);
       if (tile) startPreview(tile);
       else stopPreview();
+    },
+    true
+  );
+  ['pointerenter', 'mouseover', 'mouseenter', 'mousemove'].forEach((type) => {
+    window.addEventListener(
+      type,
+      (e) => {
+        if (!state.active || !S.noPreview || passThrough || fromToolbar(e)) return;
+        if (!isBlockedHoverTarget(e.target)) return;
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      },
+      true
+    );
+  });
+  window.addEventListener(
+    'play',
+    (e) => {
+      if (!state.active || !S.isSitePreview || !S.isSitePreview(e.target)) return;
+      try {
+        e.target.pause();
+      } catch (_) {}
     },
     true
   );
@@ -747,9 +784,14 @@
   window.addEventListener(
     'pointermove',
     (e) => {
-      if (!drag) return;
-      lastPointer = { x: e.clientX, y: e.clientY };
-      paintAt(e.clientX, e.clientY);
+      if (drag) {
+        lastPointer = { x: e.clientX, y: e.clientY };
+        paintAt(e.clientX, e.clientY);
+      }
+      if (state.active && S.noPreview && !passThrough && !fromToolbar(e) && isBlockedHoverTarget(e.target)) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
     },
     true
   );

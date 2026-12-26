@@ -18,6 +18,7 @@
     'ytd-shorts-lockup-view-model',
     'yt-shorts-lockup-view-model',
     'ytm-shorts-lockup-view-model',
+    'ytm-shorts-lockup-view-model-v2',
     'ytd-movie-renderer',
     'yt-lockup-view-model',
     'yt-lockup-view-model-v2',
@@ -27,6 +28,27 @@
   const AD_SELECTOR =
     'ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-sparkles-web-renderer, ytd-promoted-video-renderer, ytd-display-ad-renderer, ytd-companion-slot-renderer, ytd-action-companion-ad-renderer, ytd-banner-promo-renderer, #masthead-ad, #player-ads';
   const MEDIA_SELECTOR = 'ytd-thumbnail, yt-thumbnail-view-model, yt-image, img[src*="ytimg.com"], video:not(.pinpick-preview)';
+  const PREVIEW_VIDEO = 'ytd-video-preview video, #video-preview video, #inline-preview-player video';
+  const SELECT_STYLE = `
+    html.pinpick-on ytd-video-preview,
+    html.pinpick-on #video-preview,
+    html.pinpick-on #inline-preview-player,
+    html.pinpick-on ytd-moving-thumbnail-renderer,
+    html.pinpick-on #mouseover-overlay,
+    html.pinpick-on #hover-overlays {
+      display: none !important;
+      pointer-events: none !important;
+      visibility: hidden !important;
+    }
+  `;
+
+  function stopSitePreviews() {
+    document.querySelectorAll(PREVIEW_VIDEO).forEach((v) => {
+      try {
+        v.pause();
+      } catch (_) {}
+    });
+  }
 
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   const DURATION = /\s+(?:\d+\s*(?:hours?|minutes?|seconds?)(?:,?\s*\d+\s*(?:minutes?|seconds?))*|\d{1,2}(?::\d{2}){1,2})$/i;
@@ -291,6 +313,12 @@
     describe,
     isVideo: () => true,
     noPreview: true, // hovering shouldn't start the video, and YouTube pages don't need extra player calls
+    selectStyle: SELECT_STYLE,
+    hoverSelector: TILE_SELECTOR,
+    onToggle: (on) => {
+      if (on) stopSitePreviews();
+    },
+    isSitePreview: (el) => !!(el && el.matches && el.matches(PREVIEW_VIDEO)),
     previewUrls: () => [],
     openTarget: (tile) =>
       tile.querySelector('#video-title-link, #video-title, a.ytLockupMetadataViewModelTitle') ||

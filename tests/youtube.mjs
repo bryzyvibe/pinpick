@@ -139,16 +139,35 @@ const settings = () => t.get('pinpickSettings');
 
 await t.click('[data-act=start]'); await sleep(800);
 const ids = await tileIds();
-ok(ids.length === 4 && ['AAAAAAAAAAA', 'BBBBBBBBBBB', 'CCCCCCCCCCC', 'DDDDDDDDDDD'].every((id) => ids.includes('yt-' + id)), 'cards found: watch, lockup, Shorts and playlist row');
+ok(ids.length === 5 && ['AAAAAAAAAAA', 'BBBBBBBBBBB', 'CCCCCCCCCCC', 'DDDDDDDDDDD', 'IIIIIIIIIII'].every((id) => ids.includes('yt-' + id)), 'cards found: watch, lockup, Shorts (v1 and v2) and playlist row');
 ok(!ids.some((id) => /EEEEEEEEEEE|GGGGGGGGGGG|FFFFFFFFFFF|HHHHHHHHHHH/.test(id)), 'ads, mixes and playlists are not pickable');
+
+// Hovering a Shorts card in select mode must not trigger YouTube's inline preview overlay or steal clicks.
+const shortRect = await t.p.ev(`(() => { const r = document.querySelector('#short-v2 ytm-shorts-lockup-view-model').getBoundingClientRect(); return JSON.stringify({ x: Math.round(r.left + r.width / 2), y: Math.round(r.top + 80) }); })()`).then(JSON.parse);
+await t.p.P('Input.dispatchMouseEvent', { type: 'mouseMoved', x: shortRect.x, y: shortRect.y });
+await sleep(250);
+const hoverCheck = await t.p.ev(`JSON.stringify({ hits: window.__ytPreviewHits, active: document.querySelector('ytd-video-preview').classList.contains('ytdVideoPreviewActive'), display: getComputedStyle(document.querySelector('ytd-video-preview')).display })`).then(JSON.parse);
+ok(hoverCheck.hits === 0 && !hoverCheck.active && hoverCheck.display === 'none', 'hovering a Short in select mode does not wake YouTube inline preview');
+// Even if YouTube's preview overlay is forced active (e.g. already open before select mode), CSS hides it and clicks select the Short.
+await t.p.ev(`(() => { const p = document.querySelector('ytd-video-preview'); const r = document.querySelector('#short-v2').getBoundingClientRect(); Object.assign(p.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' }); p.classList.add('ytdVideoPreviewActive'); })()`);
+await t.p.P('Input.dispatchMouseEvent', { type: 'mousePressed', x: shortRect.x, y: shortRect.y, button: 'left', clickCount: 1 });
+await t.p.P('Input.dispatchMouseEvent', { type: 'mouseReleased', x: shortRect.x, y: shortRect.y, button: 'left', clickCount: 1 });
+await sleep(300);
+ok((await t.get('pinpickTray')).some((i) => i.videoId === 'IIIIIIIIIII') && (await t.p.ev(`window.__ytPreviewNavigated`)) === 0, 'clicking a hovered Short selects it instead of opening YouTube preview link');
+// Deselect it so Select all below exercises the full tray selection cleanly.
+await t.p.P('Input.dispatchMouseEvent', { type: 'mousePressed', x: shortRect.x, y: shortRect.y, button: 'left', clickCount: 1 });
+await t.p.P('Input.dispatchMouseEvent', { type: 'mouseReleased', x: shortRect.x, y: shortRect.y, button: 'left', clickCount: 1 });
+await sleep(250);
+
 ok(await t.p.ev(`${R}.querySelector('[data-act=format]').hidden`) === false, 'format chip shows in YouTube select mode');
 ok(await t.p.ev(`${R}.querySelector('[data-act=addpin]').hidden`) === true, 'no Add this video on search');
 await t.click('[data-act=all]'); await sleep(700);
 let tray = await t.get('pinpickTray');
-ok(tray.length === 4 && tray.every((i) => i.site === 'youtube' && i.isVideo && i.videoId && i.src.includes('i.ytimg.com')), 'four YouTube picks with thumbnails');
+ok(tray.length === 5 && tray.every((i) => i.site === 'youtube' && i.isVideo && i.videoId && i.src.includes('i.ytimg.com')), 'five YouTube picks with thumbnails');
 ok(tray.find((i) => i.videoId === 'AAAAAAAAAAA').title === 'Normal fixture video' && tray.find((i) => i.videoId === 'AAAAAAAAAAA').handle === 'normal', 'normal card title and channel');
 ok(tray.find((i) => i.videoId === 'BBBBBBBBBBB').title === 'Lockup fixture video' && tray.find((i) => i.videoId === 'BBBBBBBBBBB').channel === 'Lockup channel', 'lockup title and channel');
 ok(tray.find((i) => i.videoId === 'CCCCCCCCCCC').title === 'Short fixture video', 'Shorts title');
+ok(tray.find((i) => i.videoId === 'IIIIIIIIIII').title === 'Home shelf Short', 'Home shelf Shorts v2 title');
 ok(tray.find((i) => i.videoId === 'DDDDDDDDDDD').title === 'Playlist row fixture', 'playlist row title');
 ok((await site(`PinpickSite.topicFromUrl('https://www.youtube.com/results?search_query=cats')`)) === 'cats', 'topic: search');
 ok((await site(`PinpickSite.topicFromUrl('https://www.youtube.com/@fixture/videos')`)) === '@fixture', 'topic: channel');
@@ -272,15 +291,15 @@ ok(await off.ev(`URL.__revoked.includes(${JSON.stringify(done.url)})`), 'blob UR
 
 // A YouTube pick is still visible, with its picture, on another site.
 const other = await t.b.tab('https://www.pinterest.com/ideas/?q=ui%20animation'); await sleep(3500);
-ok(await other.ev(`!${R}.querySelector('[data-act=format]').hidden && /4.*YouTube/.test(${R}.querySelector('.count').textContent)`), 'format chip and YouTube source show on another site');
+ok(await other.ev(`!${R}.querySelector('[data-act=format]').hidden && /5.*YouTube/.test(${R}.querySelector('.count').textContent)`), 'format chip and YouTube source show on another site');
 await other.ev(`${R}.querySelector('.count').click()`);
 let groups;
 for (let i = 0; i < 32; i++) {
   groups = await other.ev(`JSON.stringify({ groups: [...${R}.querySelectorAll('.where')].map(x => x.textContent), imgs: [...${R}.querySelectorAll('.tpick img')].map(i => i.naturalWidth > 0) })`).then(JSON.parse);
-  if (groups.imgs.length === 4 && groups.imgs.every(Boolean)) break;
+  if (groups.imgs.length === 5 && groups.imgs.every(Boolean)) break;
   await sleep(250);
 }
-ok(groups.groups.some((g) => /YouTube/.test(g)) && groups.imgs.length === 4 && groups.imgs.every(Boolean), 'Your picks shows YouTube thumbnails on another site');
+ok(groups.groups.some((g) => /YouTube/.test(g)) && groups.imgs.length === 5 && groups.imgs.every(Boolean), 'Your picks shows YouTube thumbnails on another site');
 await t.b.shot(other, D + '/youtube-cross-site.jpg');
 
 // Add the video on its own watch page.
