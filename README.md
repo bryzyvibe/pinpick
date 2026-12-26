@@ -79,7 +79,7 @@ YouTube is off until you turn it on: right-click the toolbar icon → **Settings
 
 - Pick videos on search results, home, subscriptions, channel pages, playlists, Shorts and a video's own page (**Add this video**). A pick is one video; ads, playlists and mixes are left out.
 - Picks go to `Downloads/YouTube/<search, channel or feed> <date>/01 Title.mp4` (or `.mp3`). Collections can hold picks from every site.
-- By default they are saved as **MP4** at **Max** quality, with picture and sound merged into one MP4, up to 4K where YouTube offers it. Above 1080p YouTube often uses AV1; choose 1080p if your player can't open AV1.
+- By default they are saved as **MP4** at **Max** quality with **QuickTime-friendly (H.264)** on (up to 1080p), so saved videos play in Finder Quick Look, QuickTime and editors on every Mac. Turn that off—or pick **1440p** or **4K**—to allow AV1 (plays in Quick Look on M3+ Macs, or in VLC/IINA). Very large 4K streams over 550 MB step down automatically to a size that fits.
 - Use the **MP4 / MP3** chip in the bar (or Settings under YouTube) to save just the sound as **MP3** instead, at 320 kbps by default (256, 192 or 128 too), tagged with ID3 title, artist and cover art, or to cap the MP4 quality at 4K, 1440p, 1080p, 720p, 480p or 360p. The choice is kept for next time.
 - Pinpick asks YouTube's player service for the video's public streams when you download (without sending your login cookies) and converts MP3 on your Mac. Made-for-kids videos save up to 1080p. Live streams and private, age-restricted or members-only videos can't be saved.
 
