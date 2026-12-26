@@ -36,7 +36,31 @@ for (const [q, height, itag] of [['1080', 1080, 137], ['720', 720, 136], ['480',
   const p = Y.pickMp4(info, q);
   ok(p.kind === 'mux' && p.height === height && p.itag === itag, `quality cap ${q} picks ${height}p`);
 }
-ok(Y.pickMp4(info, '1080').itag === 137, 'same-height tie prefers the higher-bitrate H.264 stream');
+ok(Y.pickMp4(info, '1080').itag === 137, 'same-height tie prefers H.264 over AV1');
+const compatMax = Y.pickMp4(info, 'max', { compatible: true });
+ok(compatMax.kind === 'mux' && compatMax.height === 1080 && compatMax.itag === 137, 'compatible mode picks 1080p H.264 instead of 4K AV1');
+const verticalShort = {
+  streamingData: {
+    adaptiveFormats: [
+      { itag: 401, url: 'https://media.example/401.mp4', mimeType: 'video/mp4; codecs="av01.0.12M.08"', width: 2160, height: 3840, bitrate: 15000000 },
+      { itag: 137, url: 'https://media.example/137.mp4', mimeType: 'video/mp4; codecs="avc1.640028"', width: 1080, height: 1920, bitrate: 3500000 },
+      { itag: 135, url: 'https://media.example/135.mp4', mimeType: 'video/mp4; codecs="avc1.4D401F"', width: 480, height: 854, bitrate: 900000 },
+      audio(),
+    ],
+  },
+};
+ok(Y.pickMp4(verticalShort, '1080').itag === 137 && Y.pickMp4(verticalShort, '1080').height === 1080, 'vertical 1080x1920 Short matches 1080p cap by short side');
+ok(Y.pickMp4(verticalShort, 'max', { compatible: true }).itag === 137, 'vertical Short in compatible mode picks 1080p H.264');
+const oversized4k = {
+  streamingData: {
+    adaptiveFormats: [
+      { itag: 401, url: 'https://media.example/401.mp4?clen=620000000', mimeType: 'video/mp4; codecs="av01.0.12M.08"', width: 3840, height: 2160, bitrate: 17000000, contentLength: '620000000' },
+      { itag: 137, url: 'https://media.example/137.mp4?clen=90000000', mimeType: 'video/mp4; codecs="avc1.640028"', width: 1920, height: 1080, bitrate: 4000000, contentLength: '90000000' },
+      { ...audio(), contentLength: '10000000' },
+    ],
+  },
+};
+ok(Y.pickMp4(oversized4k, 'max', { maxBytes: 550 * 1024 * 1024 }).itag === 137, 'oversized >550 MB 4K stream steps down automatically instead of failing');
 ok(Y.pickMp4(info, '240').height === 360, 'with nothing under the cap, use the closest stream above it');
 ok(Y.pickMp4({ streamingData: { formats: info.streamingData.formats, adaptiveFormats: [video(1080, 137)] } }, 'max').kind === 'video', 'without separate sound, use progressive MP4');
 ok(Y.pickMp4({ streamingData: { adaptiveFormats: [video(1080, 137)] } }, 'max').kind === 'silent', 'without sound or progressive MP4, save silent video');
@@ -190,6 +214,11 @@ await t.p.ev(`window.dispatchEvent(new PointerEvent('pointerdown', { bubbles: tr
 ok(await t.p.ev(`${R}.querySelector('.fpop').hidden`), 'clicking outside closes format popover');
 
 await t.click('[data-act=format]'); await sleep(150);
+ok(await t.p.ev(`${R}.querySelector('.ytcompat').getAttribute('aria-checked') === 'true'`), 'QuickTime-friendly H.264 defaults on');
+await t.p.ev(`${R}.querySelector('.vquals [data-q="2160"]').click()`); await sleep(350);
+ok((await settings()).ytVideoQuality === '2160' && (await settings()).ytCompatible === false && (await fmt()) === 'MP4 4K', 'picking 4K switches QuickTime-friendly off');
+await t.p.ev(`${R}.querySelector('.ytcompat').click()`); await sleep(350);
+ok((await settings()).ytCompatible === true && (await settings()).ytVideoQuality === 'max' && (await fmt()) === 'MP4 Max', 'turning QuickTime-friendly back on resets 4K to Max');
 await t.p.ev(`${R}.querySelector('.vquals [data-q="1080"]').click()`); await sleep(350);
 ok((await settings()).ytVideoQuality === '1080' && (await fmt()) === 'MP4 1080p', 'MP4 quality saves and updates the chip');
 await t.p.ev(`${R}.querySelector('.fmts [data-fmt="mp3"]').click()`); await sleep(350);

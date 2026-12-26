@@ -1231,7 +1231,10 @@
         <div class="fsec" data-sec="video">
           <div class="pop-label">MP4 quality</div>
           <div class="fquals vquals" role="group" aria-label="MP4 quality"></div>
-          <div class="cnote">Max keeps the sharpest picture YouTube has. A quality higher than the video has gives you the best it has.</div>
+          <div class="togs">
+            <button class="tog ytcompat" role="switch" aria-checked="true" title="Prefer H.264 so videos play in Finder Quick Look and QuickTime on every Mac"><span>QuickTime-friendly (H.264)</span><i></i></button>
+          </div>
+          <div class="cnote fnote"></div>
         </div>
         <div class="fsec" data-sec="audio" hidden>
           <div class="pop-label">MP3 quality</div>
@@ -2131,6 +2134,7 @@
     place: '',
     ytFormat: 'mp4',
     ytVideoQuality: 'max',
+    ytCompatible: true,
     ytAudioQuality: '320',
     skipDuplicates: true,
   };
@@ -2172,6 +2176,7 @@
       place: st.place || '',
       ytFormat: st.ytFormat === 'mp3' ? 'mp3' : 'mp4',
       ytVideoQuality: st.ytVideoQuality || 'max',
+      ytCompatible: st.ytCompatible !== false,
       ytAudioQuality: st.ytAudioQuality || '320',
       skipDuplicates: st.skipDuplicates !== false,
     };
@@ -2397,6 +2402,8 @@
   const fAudio = fpop.querySelector('.fsec[data-sec="audio"]');
   const fVQuals = fpop.querySelector('.vquals');
   const fAQuals = fpop.querySelector('.aquals');
+  const fCompat = fpop.querySelector('.ytcompat');
+  const fNote = fpop.querySelector('.fnote');
   const fN = $('.fpop-n');
   const fmtName = btn.fmt.querySelector('.fname');
   const V_QUALS = [
@@ -2450,6 +2457,13 @@
       ([value, label, title]) =>
         `<button data-q="${value}" class="${aq === value ? 'sel' : ''}" aria-pressed="${aq === value}" title="${escHtml(title)}">${escHtml(label)}</button>`
     ).join('');
+    const compat = destPrefs.ytCompatible !== false;
+    if (fCompat) fCompat.setAttribute('aria-checked', String(compat));
+    if (fNote) {
+      fNote.textContent = compat
+        ? 'Plays in Finder Quick Look, QuickTime & editors everywhere (H.264, up to 1080p).'
+        : 'Allows 1440p & 4K (AV1). Plays in Quick Look on M3+ Macs, or in VLC / IINA.';
+    }
     fVideo.hidden = fmt !== 'mp4';
     fAudio.hidden = fmt !== 'mp3';
   }
@@ -2471,8 +2485,19 @@
   });
   fVQuals.addEventListener('click', (e) => {
     const b = e.target.closest('button');
-    if (b && b.dataset.q) patchSettings(() => ({ ytVideoQuality: b.dataset.q }));
+    if (!b || !b.dataset.q) return;
+    const q = b.dataset.q;
+    patchSettings(() => (q === '2160' || q === '1440' ? { ytVideoQuality: q, ytCompatible: false } : { ytVideoQuality: q }));
   });
+  if (fCompat) {
+    fCompat.addEventListener('click', () => {
+      const next = destPrefs.ytCompatible === false;
+      patchSettings((st) => ({
+        ytCompatible: next,
+        ...(next && (st.ytVideoQuality === '2160' || st.ytVideoQuality === '1440') ? { ytVideoQuality: 'max' } : {}),
+      }));
+    });
+  }
   fAQuals.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (b && b.dataset.q) patchSettings(() => ({ ytAudioQuality: b.dataset.q }));
@@ -2702,7 +2727,7 @@
         return;
       }
 
-      if (res.cancelled) {
+      if (res.cancelled || !res.saved || res.failed) {
         fill.style.transform = 'scaleX(0)';
       } else {
         fill.style.transform = 'scaleX(1)';

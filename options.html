@@ -1094,7 +1094,10 @@
           <label><input type="radio" name="ytVideoQuality" value="480"><span>480p</span></label>
           <label><input type="radio" name="ytVideoQuality" value="360"><span>360p</span></label>
         </div>
-        <p class="note">Max keeps the sharpest picture YouTube offers. Lower qualities download faster and take less space. A quality higher than a video has gives you the best it has.</p>
+        <div class="choices" style="margin-top:12px">
+          <label class="choice toggle-row"><div><b>QuickTime-friendly (H.264)</b><span>Prefer H.264 (up to 1080p) so videos play in Finder Quick Look, QuickTime and editors on every Mac. Turn off (or pick 1440p / 4K) to allow AV1.</span></div><input type="checkbox" class="toggle" id="ytCompatible"></label>
+        </div>
+        <p class="note">Max keeps the sharpest picture YouTube offers. Lower qualities download faster and take less space. Very large 4K streams over 550 MB automatically step down to a smaller size.</p>
       </div>
       <div id="ytAudioQualityRow" hidden>
         <h2 style="margin-top:18px">MP3 quality</h2>

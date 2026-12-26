@@ -14,6 +14,7 @@ const DEFAULT_SETTINGS = {
   layout: 'search-date',
   ytFormat: 'mp4',
   ytVideoQuality: 'max',
+  ytCompatible: true,
   ytAudioQuality: '320',
 };
 // Sites with a folder of their own. Pinterest uses the main one.
@@ -1307,6 +1308,7 @@ async function readyInstagram(items, signal) {
 // IOS_PRODUCER already serves itag 140 M4A and 1080p H.264 MP4 without hitting VISIONOS 403s.
 const preferYouTubeClient = (settings) => {
   if (settings.ytFormat === 'mp3') return 'IOS_PRODUCER';
+  if (settings.ytCompatible !== false) return 'IOS_PRODUCER';
   const q = parseInt(settings.ytVideoQuality, 10);
   return q && q <= 1080 ? 'IOS_PRODUCER' : '';
 };
@@ -1913,7 +1915,10 @@ async function resolveYouTube(item, skipClients) {
     };
     return { kind: 'audioMp3', url: audio.url, bitrate, meta, client };
   }
-  const pick = PinpickYouTube.pickMp4(info, settings.ytVideoQuality || 'max');
+  const pick = PinpickYouTube.pickMp4(info, settings.ytVideoQuality || 'max', {
+    compatible: settings.ytCompatible !== false,
+    maxBytes: 550 * 1024 * 1024,
+  });
   if (!pick) throw new Error('This video has no MP4 stream to save');
   if (pick.kind === 'mux') return { kind: 'videoMux', url: pick.url, audioUrl: pick.audioUrl, fallback: pick.fallback || null, client };
   if (pick.kind === 'video') return { kind: 'video', url: pick.url, ext: 'mp4', client };
